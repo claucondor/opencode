@@ -35,10 +35,35 @@ export namespace TeamMessaging {
     let targetSessionID: string | undefined
     if (input.to === "lead") {
       targetSessionID = team.leadSessionID
+      if (!targetSessionID) throw new Error(`Could not find lead session for team "${input.teamName}"`)
     } else {
       const member = team.members.find((m) => m.name === input.to)
-      if (!member) throw new Error(`Member "${input.to}" not found in team "${input.teamName}"`)
-      if (member.status === "shutdown") throw new Error(`Member "${input.to}" has shut down`)
+      if (member?.status === "shutdown") throw new Error(`Member "${input.to}" has shut down`)
+
+      if (!member) {
+        // Race condition: recipient may not be registered yet (e.g., spawned after sender started).
+        // Write to inbox only — team_wait will deliver on first call when session starts.
+        const inboxId = messageId()
+        await Inbox.write(input.teamName, input.to, {
+          id: inboxId,
+          from: input.from,
+          text: input.text,
+          timestamp: Date.now(),
+        })
+        log.info("message buffered for unregistered member", {
+          teamName: input.teamName,
+          from: input.from,
+          to: input.to,
+        })
+        await Bus.publish(TeamEvent.Message, {
+          teamName: input.teamName,
+          from: input.from,
+          to: input.to,
+          text: input.text,
+        })
+        return
+      }
+
       targetSessionID = member.sessionID
     }
 
@@ -99,7 +124,7 @@ export namespace TeamMessaging {
         timestamp: Date.now(),
       }).then(
         () => true,
-        (err) => {
+        (err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err)
           log.warn("broadcast inbox write failed", { target: target.name, error: msg })
           errors.push({ target: target.name, phase: "inbox", error: msg })

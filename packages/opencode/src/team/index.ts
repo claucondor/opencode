@@ -116,6 +116,15 @@ export namespace Team {
       if (team.members.length === 0) return
       if (team.members.some((m) => m.status !== "shutdown")) return
 
+      // Delay before auto-cleanup so the lead has time to spawn the next
+      // member in a sequential pipeline without the team disappearing.
+      await new Promise((resolve) => setTimeout(resolve, 5_000))
+
+      // Re-check after delay — lead may have spawned a new member already
+      const refreshed = await get(event.properties.teamName)
+      if (!refreshed) return
+      if (refreshed.members.some((m) => m.status !== "shutdown")) return
+
       log.info("all members shutdown, auto-cleaning team", { teamName: team.name })
       try {
         await cleanup(team.name)
@@ -498,7 +507,8 @@ export namespace Team {
       `Your agent type is "${input.agent.name}", using model ${label}.`,
       "",
       "Team tools available to you:",
-      "- team_message: send a message to the lead or another teammate",
+      "- team_message: send a message to the lead or another teammate (use their name, e.g. 'reviewer' or 'lead')",
+      "- team_wait: block and wait until someone sends you a message (works for peer messages too, not just lead)",
       "- team_broadcast: send a message to all teammates",
       "- team_tasks: view/add/complete tasks on the shared task list",
       "- team_claim: claim a pending task from the shared task list",
@@ -507,7 +517,18 @@ export namespace Team {
       "Only the team lead can manage the team structure.",
       ...skillContext,
       ...planInstructions,
-      "When you finish a task, mark it done with team_tasks and send a summary to the lead with team_message.",
+      "ALWAYS REPORT TO LEAD WHEN DONE: When your task is complete, send your FULL OUTPUT to the lead",
+      "via team_message. The lead cannot see your session — they only see what you explicitly include here.",
+      "Follow these rules for what to include:",
+      "  - Wrote code or a script → paste the complete code verbatim, not a description or summary",
+      "  - Ran a command or test → paste the exact terminal output, including pass/fail lines",
+      "  - Received input from a peer and transformed it → include BOTH what you received AND what you produced",
+      "  - Found issues or findings → list each one explicitly with location and description",
+      "  - Calculated a result → show the formula used AND the final number",
+      "  - Wrote a document or text → paste the full text, not a summary",
+      "Never say 'I completed the task' or 'it worked' without including the actual artifact.",
+      "The lead presents your work to the user — if you only say 'done', the user sees nothing.",
+      "",
       "You can message any teammate by name — not just the lead. Coordinate directly with peers when useful.",
       "",
       "SUBAGENT RELAY: If you use the task tool to spawn subagents, they CANNOT communicate with the team.",
@@ -515,6 +536,23 @@ export namespace Team {
       "",
       "IMPORTANT: Your plain text output is NOT visible to the team lead or other teammates.",
       "You MUST use team_message or team_broadcast to communicate. Just typing a response is not enough.",
+      "",
+      "COORDINATION RULES — follow these to avoid infinite loops:",
+      "1. Every task has a finish line. Before starting, identify what 'done' looks like for your specific task.",
+      "2. PEER-TO-PEER (when your instructions say to send to another teammate, not the lead):",
+      "   - Send your output to the peer via team_message (use their name, e.g. 'reviewer')",
+      "   - Then call team_wait to block until they respond",
+      "   - When they respond, act on their feedback (apply corrections, etc.)",
+      "   - Max 3 rounds of peer exchange. After round 3, report your final status to the lead and stop.",
+      "   - The lead decides whether to continue — do not keep going on your own after round 3.",
+      "3. LEAD REPORT (when your instructions say to report to lead):",
+      "   - Send your full output to the lead via team_message (to: 'lead')",
+      "   - Then call team_wait to yield and wait for the lead's verdict.",
+      "   - If the lead sends a correction: apply it, send corrected output, call team_wait again.",
+      "     Max 2 correction rounds — after that, report status and call team_wait.",
+      "   - If the lead sends a shutdown signal or says you are done: stop, do not call team_wait.",
+      "4. Do not send acknowledgement messages ('Got it', 'OK', 'thanks') to anyone.",
+      "   Every message you send wakes up the recipient — only send when you have real content.",
       "",
       "Your instructions:",
       input.prompt,

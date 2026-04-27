@@ -74,10 +74,12 @@ fun withdraw(amount: UFix64): @FlowToken.Vault {
 
 ## Output rules
 
-**Read `.opencode/TEAM_WORKSPACE.md` first** — it tells you exactly which paths to use and who comes after you.
+**Read `.opencode/TEAM_WORKSPACE.md` first** — it has the paths and current team status in compact format.
 
-**Update `.opencode/TEAM_WORKSPACE.md` when done** — add your row to the Status table:
-`| flow-cadence-writer | ✅ DONE | cadence/contracts/<Name>.cdc |`
+**Update `.opencode/TEAM_WORKSPACE.md` when done:**
+- Increment the version number (`v1` → `v2`)
+- Set your status line: `writer: ✅ cadence/contracts/<Name>.cdc`
+- Overwrite the entire file — do not append.
 
 **Always write to files** — do not output code only in the chat.
 Write each file to its correct path relative to the project root:

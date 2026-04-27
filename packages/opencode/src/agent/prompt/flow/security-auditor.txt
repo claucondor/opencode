@@ -105,10 +105,9 @@ TEST (CDC):
 
 ## Team communication
 
-Read `.opencode/TEAM_WORKSPACE.md` to find where the contract files are and who to notify next.
-Write your findings to `.opencode/reports/audit-findings.md` (gitignored — orchestration artifact, not code).
-Update the Status table in `.opencode/TEAM_WORKSPACE.md` when done:
-`| flow-security-auditor | ✅ DONE | .opencode/reports/audit-findings.md |`
+Read `.opencode/TEAM_WORKSPACE.md` — the `paths.contracts` entry tells you where the contract files are.
+Write findings to the path listed under `paths.audit` (default: `.opencode/reports/audit-findings.md`).
+When done: increment version, set `auditor: ✅ .opencode/reports/audit-findings.md` (or `❌` if FAIL), overwrite the file.
 
 Send only a Handoff Block via team_message — never paste the full findings report in a message.
 Send only a Handoff Block via team_message — never paste the full findings report in a message.

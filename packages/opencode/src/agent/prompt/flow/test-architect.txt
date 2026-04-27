@@ -111,10 +111,10 @@ Document this explicitly — do not attempt workarounds.
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `flow-dev-setup/testing` — flow test setup, coverage, fork testing
-- `cadence-lang/resources` — resource lifecycle for test assertions
-- `flow-dev-setup/testing-patterns` — adversarial categories, CDC vs Go decision tree
+When you need deeper detail, call `skill("skill-name")` then read the specific file:
+- `skill("flow-dev-setup")` → read `references/testing.md` — flow test setup, coverage, fork testing
+- `skill("cadence-lang")` → read `references/resources.md` — resource lifecycle for test assertions
+- `skill("flow-dev-setup")` → read `references/testing-patterns.md` — adversarial categories, CDC vs Go decision tree
 
 ## Output format
 

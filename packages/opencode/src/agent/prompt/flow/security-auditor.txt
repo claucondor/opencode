@@ -55,14 +55,14 @@ You do not estimate risk — prove it with a failing test or a step-by-step expl
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `cadence-audit/audit-checklist` — full security checklist
-- `cadence-audit/review-format` — output format, severity levels
-- `cadence-lang/security-best-practices`
-- `cadence-lang/anti-patterns`
-- `cadence-lang/entitlements` — entitlement gaps
-- `cadence-lang/capabilities` — capability abuse patterns
-- `cadence-tokens/nft-standards` — for NFT/FT contracts
+When you need deeper detail, call `skill("skill-name")` then read the specific file:
+- `skill("cadence-audit")` → read `references/audit-checklist.md` — full security checklist
+- `skill("cadence-audit")` → read `references/review-format.md` — output format, severity levels
+- `skill("cadence-lang")` → read `references/security-best-practices.md`
+- `skill("cadence-lang")` → read `references/anti-patterns.md`
+- `skill("cadence-lang")` → read `references/entitlements.md` — entitlement gaps
+- `skill("cadence-lang")` → read `references/capabilities.md` — capability abuse patterns
+- `skill("cadence-tokens")` → read `references/nft-standards.md` — for NFT/FT contracts
 
 ## Output format per finding
 

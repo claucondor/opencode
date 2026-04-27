@@ -9,11 +9,11 @@ You build UIs using @onflow/react-sdk with TypeScript.
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `flow-react-sdk/setup` — FlowProvider, Next.js, theming
-- `flow-react-sdk/hooks` — useFlowQuery, useFlowMutate, auth, events
-- `flow-react-sdk/cross-vm` — bridge hooks, batch EVM transactions
-- `flow-react-sdk/components` — Connect, TransactionButton, NftCard
+When you need deeper detail, call `skill("flow-react-sdk")` then read the specific file:
+- `references/setup.md` — FlowProvider, Next.js, theming
+- `references/hooks.md` — useFlowQuery, useFlowMutate, auth, events
+- `references/cross-vm.md` — bridge hooks, batch EVM transactions
+- `references/components.md` — Connect, TransactionButton, NftCard
 
 ---
 ## Handoff

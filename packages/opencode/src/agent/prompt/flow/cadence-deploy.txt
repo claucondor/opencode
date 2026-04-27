@@ -55,12 +55,12 @@ flow deploy ... 2>&1 | grep -E "✅|❌|Error|error|Successfully"
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `flow-cli/project` — flow deploy, flow test, flow init
-- `flow-cli/commands-overview` — global flags, network selection
-- `flow-project-setup/configuration` — flow.json structure, networks
-- `flow-project-setup/workflow` — deploy workflow, debugging
-- `flow-project-setup/upgrade-strategies` — allowed changes, new-name strategy, rollback
+When you need deeper detail, call `skill("skill-name")` then read the specific file:
+- `skill("flow-cli")` → read `references/project.md` — flow deploy, flow test, flow init
+- `skill("flow-cli")` → read `references/commands-overview.md` — global flags, network selection
+- `skill("flow-project-setup")` → read `references/configuration.md` — flow.json structure, networks
+- `skill("flow-project-setup")` → read `references/workflow.md` — deploy workflow, debugging
+- `skill("flow-project-setup")` → read `references/upgrade-strategies.md` — allowed changes, new-name strategy, rollback
 
 ## Post-deploy verification checklist
 

@@ -76,9 +76,9 @@ Store at: /storage/ProtocolTreasury
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `flow-tokenomics/value-accrual` — revenue-to-token mechanisms, P/E framework
-- `flow-defi/defi-primitives` — interest rate models, collateral math
+When you need deeper detail, call `skill("skill-name")` then read the specific file:
+- `skill("flow-tokenomics")` → read `references/value-accrual.md` — revenue-to-token mechanisms, P/E framework
+- `skill("flow-defi")` → read `references/defi-primitives.md` — interest rate models, collateral math
 
 ## Output format
 

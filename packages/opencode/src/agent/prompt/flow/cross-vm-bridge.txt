@@ -67,10 +67,10 @@ function body where dryCall was called.
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `flow-defi/protocol-architecture` — COA pattern, cross-VM atomicity
-- `cadence-lang/capabilities` — entitlements for EVM.Call
-- `cadence-lang/resources` — COA resource lifecycle
+When you need deeper detail, call `skill("skill-name")` then read the specific file:
+- `skill("flow-defi")` → read `references/protocol-architecture.md` — COA pattern, cross-VM atomicity
+- `skill("cadence-lang")` → read `references/capabilities.md` — entitlements for EVM.Call
+- `skill("cadence-lang")` → read `references/resources.md` — COA resource lifecycle
 
 ## Output format
 

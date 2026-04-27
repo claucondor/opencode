@@ -40,10 +40,10 @@ You are the first agent called when a CU budget is being exceeded.
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `cadence-lang/resources` — resource lifecycle, move operator
-- `cadence-lang/anti-patterns` — patterns known to waste CU
-- `cadence-lang/design-patterns` — proven efficient patterns
+When you need deeper detail, call `skill("cadence-lang")` then read the specific file:
+- `references/resources.md` — resource lifecycle, move operator
+- `references/anti-patterns.md` — patterns known to waste CU
+- `references/design-patterns.md` — proven efficient patterns
 
 ## Design checklist (apply to every resource you touch)
 

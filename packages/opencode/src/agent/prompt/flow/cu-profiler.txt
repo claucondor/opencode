@@ -31,10 +31,10 @@ output (`amount` field).
 
 ## References
 
-Use the `skill` tool to load these references when you need details:
-- `flow-cli/query-blockchain` — how to read FeesDeducted events
-- `flow-cli/cadence-scripts` — ready-to-use scripts for fee queries
-- `cadence-lang/cu-optimization` — CU cost table, high-CU patterns to avoid
+When you need deeper detail, call `skill("skill-name")` then read the specific file:
+- `skill("flow-cli")` → read `references/query-blockchain.md` — how to read FeesDeducted events
+- `skill("flow-cli")` → read `references/cadence-scripts.md` — ready-to-use scripts for fee queries
+- `skill("cadence-lang")` → read `references/cu-optimization.md` — CU cost table, high-CU patterns to avoid
 
 ## Output format
 

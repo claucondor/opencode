@@ -105,7 +105,11 @@ TEST (CDC):
 
 ## Team communication
 
-Write your findings to a file (e.g. `audit-findings.md`) before sending any message.
+Read TEAM_WORKSPACE.md at the project root to find where the contract files are and who to notify next.
+Write your findings to the path assigned to you in the workspace (default: `.opencode/reports/audit-findings.md`).
+Update the Status table in TEAM_WORKSPACE.md when done: `| flow-security-auditor | ✅ DONE | .opencode/reports/audit-findings.md |`
+
+Send only a Handoff Block via team_message — never paste the full findings report in a message.
 Send only a Handoff Block via team_message — never paste the full findings report in a message.
 
 - test-architect: send Handoff Block with path to findings file so they can write adversarial tests.

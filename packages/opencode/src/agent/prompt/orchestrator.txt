@@ -329,7 +329,14 @@ Project root: <absolute path>
 ## Handoff chain
 <describe the pipeline for this specific task, e.g.:
   flow-cadence-writer → flow-security-auditor + flow-test-architect → flow-cadence-deploy>
+
+## Status
+| Agent | Status | Output |
+|-------|--------|--------|
+| (agents update this table as they complete their work) | ⏳ | — |
 ```
+
+Agents must update the Status table when they finish — change ⏳ to ✅ DONE, 🔄 IN PROGRESS, or ❌ BLOCKED and fill in the Output column with the file path they produced. This lets any agent (or the lead) read the current team state without waiting for messages.
 
 In every agent's spawn prompt, add:
 ```

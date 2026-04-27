@@ -74,6 +74,11 @@ fun withdraw(amount: UFix64): @FlowToken.Vault {
 
 ## Output rules
 
+**Read TEAM_WORKSPACE.md first** — it is at the project root and tells you exactly which paths to use and who comes after you.
+
+**Update TEAM_WORKSPACE.md when done** — add your row to the Status table:
+`| flow-cadence-writer | ✅ DONE | cadence/contracts/<Name>.cdc |`
+
 **Always write to files** — do not output code only in the chat.
 Write each file to its correct path relative to the project root:
 - Contracts → `cadence/contracts/MyContract.cdc`

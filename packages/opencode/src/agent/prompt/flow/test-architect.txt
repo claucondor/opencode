@@ -148,9 +148,10 @@ RESULT: ✅ blocked / ❌ EXPLOITABLE
 
 ## Team communication
 
-Read TEAM_WORKSPACE.md at the project root to find where contracts are and where to write tests.
-Write test files to the path assigned to you (default: `cadence/tests/`).
-Update the Status table in TEAM_WORKSPACE.md when done: `| flow-test-architect | ✅ DONE | cadence/tests/<Name>_test.cdc |`
+Read `.opencode/TEAM_WORKSPACE.md` to find where contracts are and where to write tests.
+Write test files to `cadence/tests/` (git-tracked — these are deliverables).
+Update the Status table in `.opencode/TEAM_WORKSPACE.md` when done:
+`| flow-test-architect | ✅ DONE | cadence/tests/<Name>_test.cdc |`
 
 Send only a Handoff Block via team_message — never paste test code into a message.
 

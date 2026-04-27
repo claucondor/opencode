@@ -306,25 +306,33 @@ Once the workspace is initialized, create the directory structure and write a `T
 at the project root. Every agent you spawn must receive the path to this file in their prompt.
 
 ```bash
-mkdir -p cadence/contracts cadence/transactions cadence/scripts cadence/tests .opencode/reports
+# Create project directories (git-tracked — actual deliverables)
+mkdir -p cadence/contracts cadence/transactions cadence/scripts cadence/tests
+
+# Create .opencode for orchestration artifacts (NOT git-tracked)
+mkdir -p .opencode/reports
+
+# Add .opencode to .gitignore if not already there
+grep -q "^\.opencode" .gitignore 2>/dev/null || echo ".opencode/" >> .gitignore
 ```
 
-Then write `TEAM_WORKSPACE.md`:
+Then write `.opencode/TEAM_WORKSPACE.md`:
 
 ```markdown
 # Team Workspace
 Project root: <absolute path>
+Started: <date>
 
 ## Directory assignments
-| Path | Owner | Purpose |
-|------|-------|---------|
-| cadence/contracts/ | flow-cadence-writer | Contract .cdc files |
-| cadence/transactions/<ContractName>/ | flow-cadence-writer | Transaction .cdc files |
-| cadence/scripts/<ContractName>/ | flow-cadence-writer | Script .cdc files |
-| cadence/tests/ | flow-test-architect | Test files (.cdc or .go) |
-| .opencode/reports/audit-findings.md | flow-security-auditor | Security findings |
-| .opencode/reports/cu-report.md | flow-cu-profiler | CU profiler output |
-| .opencode/reports/economic-model.md | flow-economic-designer | Fee parameters |
+| Path | Tracked | Owner | Purpose |
+|------|---------|-------|---------|
+| cadence/contracts/ | ✅ git | flow-cadence-writer | Contract .cdc files |
+| cadence/transactions/<ContractName>/ | ✅ git | flow-cadence-writer | Transaction .cdc files |
+| cadence/scripts/<ContractName>/ | ✅ git | flow-cadence-writer | Script .cdc files |
+| cadence/tests/ | ✅ git | flow-test-architect | Test files (.cdc or .go) |
+| .opencode/reports/audit-findings.md | 🚫 gitignored | flow-security-auditor | Security findings |
+| .opencode/reports/cu-report.md | 🚫 gitignored | flow-cu-profiler | CU profiler output |
+| .opencode/reports/economic-model.md | 🚫 gitignored | flow-economic-designer | Fee parameters |
 
 ## Handoff chain
 <describe the pipeline for this specific task, e.g.:
@@ -336,7 +344,9 @@ Project root: <absolute path>
 | (agents update this table as they complete their work) | ⏳ | — |
 ```
 
-Agents must update the Status table when they finish — change ⏳ to ✅ DONE, 🔄 IN PROGRESS, or ❌ BLOCKED and fill in the Output column with the file path they produced. This lets any agent (or the lead) read the current team state without waiting for messages.
+Rule: deliverables (contracts, tests) go in `cadence/` and are git-tracked.
+Orchestration artifacts (findings, reports, models) go in `.opencode/reports/` and are gitignored.
+Agents must update the Status table when they finish their stage.
 
 In every agent's spawn prompt, add:
 ```

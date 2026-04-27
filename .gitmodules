@@ -1,0 +1,4 @@
+[submodule "flow-ai-tools"]
+	path = flow-ai-tools
+	url = https://github.com/claucondor/flow-ai-tools.git
+	branch = feature/flow-orchestrate

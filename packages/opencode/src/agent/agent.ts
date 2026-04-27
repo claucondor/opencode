@@ -14,6 +14,14 @@ import PROMPT_EXPLORE from "./prompt/explore.txt"
 import PROMPT_ORCHESTRATOR from "./prompt/orchestrator.txt"
 import PROMPT_SUMMARY from "./prompt/summary.txt"
 import PROMPT_TITLE from "./prompt/title.txt"
+import PROMPT_FLOW_CADENCE_DEPLOY from "./prompt/flow/cadence-deploy.txt"
+import PROMPT_FLOW_CROSS_VM_BRIDGE from "./prompt/flow/cross-vm-bridge.txt"
+import PROMPT_FLOW_CU_PROFILER from "./prompt/flow/cu-profiler.txt"
+import PROMPT_FLOW_ECONOMIC_DESIGNER from "./prompt/flow/economic-designer.txt"
+import PROMPT_FLOW_FRONTEND_DEV from "./prompt/flow/frontend-dev.txt"
+import PROMPT_FLOW_SECURITY_AUDITOR from "./prompt/flow/security-auditor.txt"
+import PROMPT_FLOW_STORAGE_ARCHITECT from "./prompt/flow/storage-architect.txt"
+import PROMPT_FLOW_TEST_ARCHITECT from "./prompt/flow/test-architect.txt"
 import { PermissionNext } from "@/permission/next"
 import { mergeDeep, pipe, sortBy, values } from "remeda"
 import { Global } from "@/global"
@@ -222,6 +230,191 @@ export namespace Agent {
           user,
         ),
         prompt: PROMPT_SUMMARY,
+      },
+      // Flow / Cadence specialists — available as subagents for the orchestrator
+      "flow-security-auditor": {
+        name: "flow-security-auditor",
+        description:
+          "Cadence security auditor. Finds exploitable vulnerabilities, logic errors, and best practice violations. Produces structured findings with severity, exploit steps, and exact fixes. Use before any testnet/mainnet deploy.",
+        prompt: PROMPT_FLOW_SECURITY_AUDITOR,
+        model: { providerID: "opencode-go", modelID: "kimi-k2.6" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-test-architect": {
+        name: "flow-test-architect",
+        description:
+          "Flow test architect. Designs and runs complete CDC and Go/overflow test suites for Cadence contracts. Writes adversarial tests from security-auditor findings. Never reports pass without running tests.",
+        prompt: PROMPT_FLOW_TEST_ARCHITECT,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-cadence-deploy": {
+        name: "flow-cadence-deploy",
+        description:
+          "Flow deploy agent. Owns compile → deploy → verify for Cadence contracts. Resolves build errors and confirms contracts are live. Use after security-auditor clears the code.",
+        prompt: PROMPT_FLOW_CADENCE_DEPLOY,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-cross-vm-bridge": {
+        name: "flow-cross-vm-bridge",
+        description:
+          "Flow cross-VM bridge specialist. Owns the Cadence ↔ EVM boundary: EVM.dryCall, coa.call, manual ABI encoding/decoding, COA management. Use when a transaction needs to read or write EVM state from Cadence.",
+        prompt: PROMPT_FLOW_CROSS_VM_BRIDGE,
+        model: { providerID: "opencode-go", modelID: "kimi-k2.6" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-cu-profiler": {
+        name: "flow-cu-profiler",
+        description:
+          "Flow CU profiler. Measures real gas cost of Cadence transactions on testnet. Sweeps N to find MAX_SAFE_N and FEE_PER_ENTRY. Every number comes from a sealed transaction — no estimates.",
+        prompt: PROMPT_FLOW_CU_PROFILER,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-economic-designer": {
+        name: "flow-economic-designer",
+        description:
+          "Flow economic designer. Translates CU profiler numbers into protocol parameters: INDEX_FEE, treasury splits, royalty economics, solvency analysis. Always works from cu-profiler output — never estimates independently.",
+        prompt: PROMPT_FLOW_ECONOMIC_DESIGNER,
+        model: { providerID: "opencode-go", modelID: "qwen3.6-plus" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-storage-architect": {
+        name: "flow-storage-architect",
+        description:
+          "Flow storage architect. Redesigns Cadence resource and storage-path layouts to minimize CU. First agent to call when a transaction is near the 9,999 CU wall. Knows atree internals, dict vs array cost, inlining rules.",
+        prompt: PROMPT_FLOW_STORAGE_ARCHITECT,
+        model: { providerID: "opencode-go", modelID: "kimi-k2.6" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-frontend-dev": {
+        name: "flow-frontend-dev",
+        description:
+          "Flow React frontend developer. Builds dapp UIs with @onflow/react-sdk and TypeScript: wallet connect, Cadence hooks, cross-VM interactions, NFT display. Use after cadence-deploy provides the contract address.",
+        prompt: PROMPT_FLOW_FRONTEND_DEV,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
       },
     }
 

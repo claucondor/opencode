@@ -86,6 +86,19 @@ Pick agent based on what the teammate needs to do:
 - needs to plan without making changes → `agent=plan`
 - anything else → `agent=general`
 
+**Flow / Cadence specialists** — use these when the task involves Flow blockchain or Cadence smart contracts:
+
+| Agent | Use when |
+|---|---|
+| `flow-security-auditor` | Auditing Cadence contracts before deploy; finding exploits, access control gaps, resource bugs |
+| `flow-test-architect` | Writing CDC or Go/overflow test suites; proving security findings with adversarial tests |
+| `flow-cadence-deploy` | Deploying contracts to testnet/mainnet; fixing compile errors; post-deploy verification |
+| `flow-cross-vm-bridge` | Implementing Cadence ↔ EVM interactions: EVM.dryCall, coa.call, ABI encoding, COA patterns |
+| `flow-cu-profiler` | Measuring real CU cost on testnet; finding MAX_SAFE_N; benchmarking batch transactions |
+| `flow-economic-designer` | Setting protocol fees and treasury parameters from CU profiler numbers |
+| `flow-storage-architect` | Optimizing resource/storage layout to cut CU; called first when near the 9,999 CU wall |
+| `flow-frontend-dev` | Building React dapp UIs with @onflow/react-sdk after contracts are deployed |
+
 All agent types have team_message and team_wait available — they can always communicate.
 
 Pick model based on task type:

@@ -303,42 +303,50 @@ ls flow/  2>/dev/null && echo "DEPS_INSTALLED" || echo "DEPS_NOT_INSTALLED"
 ### Phase 0b — write .opencode/TEAM_WORKSPACE.md (before spawning any agent)
 
 ```bash
-mkdir -p cadence/contracts cadence/transactions cadence/scripts cadence/tests .opencode/reports
+mkdir -p cadence/contracts cadence/transactions cadence/scripts cadence/tests \
+         .opencode/reports .opencode/status
 grep -q "^\.opencode" .gitignore 2>/dev/null || echo ".opencode/" >> .gitignore
 ```
 
-Write `.opencode/TEAM_WORKSPACE.md` in this compact format — no extra prose, agents parse it fast:
+Write `.opencode/TEAM_WORKSPACE.md` — **written once by the orchestrator, never modified by agents**:
 
 ```
-v1 | <ProjectName> | <YYYY-MM-DD>
+# TEAM_WORKSPACE | <ProjectName> | <YYYY-MM-DD>
 root: <absolute-path>
 
 paths:
-  contracts:    cadence/contracts/                    [git]
-  transactions: cadence/transactions/<Name>/          [git]
-  scripts:      cadence/scripts/<Name>/               [git]
-  tests:        cadence/tests/                        [git]
-  audit:        .opencode/reports/audit-findings.md  [local]
-  cu:           .opencode/reports/cu-report.md        [local]
-  economic:     .opencode/reports/economic-model.md   [local]
+  contracts:    cadence/contracts/
+  transactions: cadence/transactions/<Name>/
+  scripts:      cadence/scripts/<Name>/
+  tests:        cadence/tests/
+  audit:        .opencode/reports/audit-findings.md
+  cu:           .opencode/reports/cu-report.md
+  economic:     .opencode/reports/economic-model.md
+  status-dir:   .opencode/status/
 
 chain: <writer> → <auditor+tester> → <deploy>
-
-status:
-  writer:   ⏳
-  auditor:  ⏳
-  tester:   ⏳
-  deploy:   ⏳
 ```
 
-**Versioning rule**: every agent that updates the file increments the version number (`v1` → `v2` → ...).
-They OVERWRITE the entire file — no appending, no history.
-Any agent reading the file just needs the current version — past states are irrelevant.
+**Status files** — each agent writes ONLY their own file in `.opencode/status/<agent-name>.txt`.
+No shared file, no race conditions. Format:
+
+```
+agent: <name>
+status: ⏳ waiting | 🔄 running | ✅ done | ❌ blocked
+output: <file path or — >
+note: <one line — verdict, finding count, error, etc.>
+updated: <timestamp>
+```
+
+To see the full team state at any point:
+```bash
+cat .opencode/status/*.txt
+```
 
 In every agent's spawn prompt, add:
 ```
-Read .opencode/TEAM_WORKSPACE.md for paths and current team status.
-When done: overwrite the file incrementing the version, update your status line.
+Read .opencode/TEAM_WORKSPACE.md for the directory map (read-only — do not modify it).
+Write your status to .opencode/status/<your-agent-name>.txt — only your own file.
 ```
 
 In every agent's spawn prompt, add:

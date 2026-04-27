@@ -148,9 +148,16 @@ RESULT: ✅ blocked / ❌ EXPLOITABLE
 
 ## Team communication
 
-Read `.opencode/TEAM_WORKSPACE.md` — `paths.contracts` for source files, `paths.tests` for where to write.
-Write test files to the path under `paths.tests` (default: `cadence/tests/`).
-When done: increment version, set `tester: ✅ cadence/tests/<Name>_test.cdc`, overwrite the file.
+Read `.opencode/TEAM_WORKSPACE.md` for the directory map (read-only). Use `paths.contracts` for source files and `paths.tests` for where to write test files.
+
+Write your status to `.opencode/status/flow-test-architect.txt` — only your own file:
+```
+agent: flow-test-architect
+status: 🔄 running | ✅ done | ❌ blocked
+output: cadence/tests/<Name>_test.cdc
+note: <N> passed / <N> failed | exploits blocked: <list>
+updated: <timestamp>
+```
 
 Send only a Handoff Block via team_message — never paste test code into a message.
 

@@ -379,7 +379,17 @@ export const SessionRoutes = lazy(() =>
         }),
       ),
       async (c) => {
-        SessionPrompt.cancel(c.req.valid("param").sessionID)
+        const sessionID = c.req.valid("param").sessionID
+        SessionPrompt.cancel(sessionID)
+        try {
+          const { Team } = await import("@/team")
+          const match = await Team.findBySession(sessionID)
+          if (match?.role === "lead") {
+            await Team.cancelAllMembers(match.team.name)
+          }
+        } catch {
+          // Team module may not be loaded — safe to ignore
+        }
         return c.json(true)
       },
     )

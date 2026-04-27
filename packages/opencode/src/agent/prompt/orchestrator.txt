@@ -300,6 +300,45 @@ ls flow/  2>/dev/null && echo "DEPS_INSTALLED" || echo "DEPS_NOT_INSTALLED"
 
 **In all cases**: do Phase 0 yourself — do not delegate it to a subagent. It is a precondition, not a task.
 
+### Phase 0b — write TEAM_WORKSPACE.md (do this after workspace is ready, before spawning any agent)
+
+Once the workspace is initialized, create the directory structure and write a `TEAM_WORKSPACE.md`
+at the project root. Every agent you spawn must receive the path to this file in their prompt.
+
+```bash
+mkdir -p cadence/contracts cadence/transactions cadence/scripts cadence/tests .opencode/reports
+```
+
+Then write `TEAM_WORKSPACE.md`:
+
+```markdown
+# Team Workspace
+Project root: <absolute path>
+
+## Directory assignments
+| Path | Owner | Purpose |
+|------|-------|---------|
+| cadence/contracts/ | flow-cadence-writer | Contract .cdc files |
+| cadence/transactions/<ContractName>/ | flow-cadence-writer | Transaction .cdc files |
+| cadence/scripts/<ContractName>/ | flow-cadence-writer | Script .cdc files |
+| cadence/tests/ | flow-test-architect | Test files (.cdc or .go) |
+| .opencode/reports/audit-findings.md | flow-security-auditor | Security findings |
+| .opencode/reports/cu-report.md | flow-cu-profiler | CU profiler output |
+| .opencode/reports/economic-model.md | flow-economic-designer | Fee parameters |
+
+## Handoff chain
+<describe the pipeline for this specific task, e.g.:
+  flow-cadence-writer → flow-security-auditor + flow-test-architect → flow-cadence-deploy>
+```
+
+In every agent's spawn prompt, add:
+```
+Read TEAM_WORKSPACE.md at the project root before writing any files.
+Write only to the paths assigned to your role.
+```
+
+This ensures no two agents write to the same path and every agent knows where to read peer output.
+
 ### Pre-built pipelines
 
 **Build + audit + test**

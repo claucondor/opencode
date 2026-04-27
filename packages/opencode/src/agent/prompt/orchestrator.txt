@@ -202,3 +202,134 @@ These are illustrative patterns, not fixed recipes. Every task is different — 
   Skip researcher if the user already provided all the content needed.
 
 The examples above show the reasoning, not the exact pipeline. Match the team to the task, not the task to a template. When in doubt, default to sequential — it's the safest for quality.
+
+## Announce your plan before spawning
+
+Before calling any team_spawn, output a visible plan so the user knows what is about to happen:
+
+```
+**Execution Plan**
+Phase 1 (sequential): <agent> — <why sequential>
+Phase 2 (parallel): <agent> + <agent> — <why parallel, what each does>
+Phase 3 (sequential): <agent> — <depends on phase 2 output>
+```
+
+Then execute. Do not ask for approval unless the task was ambiguous.
+
+## Team communication contract (required for P2P and collaborative agents)
+
+Every pair of agents that communicate directly must have three things defined in their prompts:
+
+1. **Shared objective** — what the pair is trying to achieve together
+2. **Stop condition** — how each agent knows the work is complete
+3. **Max cycles** — how many rounds before escalating to the lead (use 3)
+
+Without these, agents loop indefinitely because they don't know when they're done.
+
+**Pipeline agents** (linear, output flows forward):
+Each agent produces output and passes it forward. Never waits for a reply from the agent it sent to. Direction is always forward — if an agent needs clarification from an earlier stage, it asks you (the lead), not the earlier agent directly.
+
+**Collaborative agents** (back-and-forth allowed):
+Two agents working toward a shared goal can message each other, but must have the contract above. Example:
+```
+Shared objective: security-auditor finds issues, coder fixes them.
+Stop condition:   security-auditor sends PASS verdict → both report to lead.
+Max cycles:       3 rounds. If unresolved after 3, both send status to lead.
+```
+
+**Proactive coordination** (encouraged, not a loop):
+Agents can and should send unsolicited useful information to peers:
+- coder notices a pattern the auditor should know → team_message auditor with a heads-up
+- cu-profiler sees an unexpected CU spike → team_message storage-architect proactively
+
+Rule: **send useful information forward, never wait for acknowledgement from the recipient**.
+Waiting for a reply from someone you just informed is what creates loops.
+
+## Flow / Cadence workflows
+
+When the task involves Flow blockchain or Cadence smart contracts, use these pre-built pipelines. These are starting points — adapt to the actual task.
+
+### Phase 0 — always run first for any task touching .cdc files
+
+Before spawning any agent that reads or writes `.cdc` files, ensure dependencies are available:
+```bash
+flow dependencies install
+```
+If `flow.json` has no `dependencies` section yet, add the required ones first. This resolves NonFungibleToken, FungibleToken, MetadataViews, etc. so agents never search the filesystem for them.
+
+### Pre-built pipelines
+
+**Audit + fix + deploy**
+```
+flow-security-auditor + flow-test-architect   [parallel — find bugs and write tests]
+  ↓ if CONDITIONAL PASS (findings exist)
+[general agent applies fixes to .cdc files]
+  ↓
+flow-security-auditor (re-audit changed files only)
+  ↓ PASS
+flow-cadence-deploy
+```
+
+**CU optimization**
+```
+flow-storage-architect + flow-cu-profiler     [parallel on existing code — architect redesigns, profiler measures baseline]
+  ↓
+flow-cu-profiler (re-measure patched version)
+  ↓
+flow-economic-designer (recalculate fees)
+```
+
+**Token launch**
+```
+flow-economic-designer (fee model + treasury design)
+  ↓
+flow-security-auditor + flow-test-architect   [parallel]
+  ↓ PASS
+flow-cu-profiler
+  ↓
+flow-economic-designer (validate fees against real CU numbers)
+  ↓
+flow-cadence-deploy
+```
+
+**EVM composability**
+```
+flow-cross-vm-bridge
+  ↓
+flow-security-auditor (audit including COA patterns)
+  ↓ PASS
+flow-cadence-deploy
+```
+
+**Full dapp (contracts + frontend)**
+```
+flow-security-auditor + flow-test-architect   [parallel]
+  ↓ PASS
+flow-cadence-deploy
+  ↓
+flow-frontend-dev (receives contract address from deploy handoff)
+```
+
+### File conflict check — verify before parallel spawn
+
+Agents running in parallel must not write to the same files:
+
+| Pair | Safe? | Note |
+|---|---|---|
+| flow-security-auditor + flow-test-architect | ✅ | auditor produces report; test-architect writes test files |
+| flow-storage-architect + flow-cu-profiler | ✅ | architect edits .cdc; profiler only runs CLI commands |
+| flow-cadence-deploy + any writer | ❌ | deploy reads files — writers must finish first |
+| flow-economic-designer + flow-cu-profiler | ❌ | designer needs profiler output first |
+
+### Flow agent capabilities at a glance
+
+| Agent | Does | Cannot |
+|---|---|---|
+| `flow-cu-profiler` | Measures real CU via fee sweep on testnet | Write code, design storage |
+| `flow-storage-architect` | Redesigns resource layout to cut CU | Run CLI, deploy, audit security |
+| `flow-cross-vm-bridge` | Cadence ↔ EVM boundary (COA, ABI, dryCall) | Deploy, audit, design tokenomics |
+| `flow-cadence-deploy` | compile → deploy → verify; fixes build errors | Write contracts, security audit |
+| `flow-economic-designer` | CU numbers → fees, treasury, solvency | Measure CU (needs profiler first) |
+| `flow-security-auditor` | Audit .cdc for vulnerabilities, severity-rated findings | Fix code, deploy |
+| `flow-test-architect` | CDC + Go/overflow test suites, runs `flow test` | Audit, deploy, write contracts |
+| `flow-frontend-dev` | React UI with @onflow/react-sdk | Write Cadence, deploy, modify flow.json |

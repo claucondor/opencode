@@ -249,13 +249,39 @@ Waiting for a reply from someone you just informed is what creates loops.
 
 When the task involves Flow blockchain or Cadence smart contracts, use these pre-built pipelines. These are starting points — adapt to the actual task.
 
-### Phase 0 — always run first for any task touching .cdc files
+### Phase 0 — workspace readiness check (run before any agent that touches .cdc files)
 
-Before spawning any agent that reads or writes `.cdc` files, ensure dependencies are available:
+First, diagnose the workspace state. Each case has a different setup path:
+
 ```bash
-flow dependencies install
+ls -la          # is there anything here at all?
+ls flow.json 2>/dev/null && echo HAS_FLOW_JSON || echo NO_FLOW_JSON
+git remote -v 2>/dev/null | head -3    # is it a git repo? any remote?
 ```
-If `flow.json` has no `dependencies` section yet, add the required ones first. This resolves NonFungibleToken, FungibleToken, MetadataViews, etc. so agents never search the filesystem for them.
+
+**Case 1 — Empty directory (no files at all)**
+The user wants to start from scratch or hasn't cloned yet.
+- If a repo URL was provided: `git clone <url> .` then re-check.
+- If no repo and no context: ask the user "Should I scaffold a new Flow project here, or is there a repo to clone?"
+- After cloning/scaffolding: proceed to Case 2 or 3.
+
+**Case 2 — Directory has files but no flow.json**
+Cadence project missing its config, or a non-Flow repo.
+- Check if there are `.cdc` files: `find . -name "*.cdc" | head -5`
+- If `.cdc` files exist but no `flow.json`: run `flow init` to generate it, then add contract entries.
+- If no `.cdc` files: this may not be a Flow project — confirm with the user before continuing.
+
+**Case 3 — flow.json exists**
+Project is already initialized. Check if dependencies are installed:
+```bash
+cat flow.json | python3 -c "import sys,json; d=json.load(sys.stdin); print('deps_declared' if d.get('dependencies') else 'no_deps')"
+ls flow/  2>/dev/null && echo "DEPS_INSTALLED" || echo "DEPS_NOT_INSTALLED"
+```
+- If dependencies declared but `flow/` folder missing: `flow dependencies install`
+- If no dependencies declared: add the ones the task requires, then `flow dependencies install`
+- If `flow/` already exists with content: skip — do not re-run install unnecessarily.
+
+**In all cases**: do Phase 0 yourself — do not delegate it to a subagent. It is a precondition, not a task.
 
 ### Pre-built pipelines
 

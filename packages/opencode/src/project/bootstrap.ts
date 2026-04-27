@@ -50,7 +50,7 @@ export async function InstanceBootstrap() {
           Log.Default.warn("team recovery failed", { error: err instanceof Error ? err.message : err })
         })
         .finally(() => {
-          Team.autoCleanup()
+          // auto-cleanup disabled: lead is responsible for team_cleanup
         })
     })
   }

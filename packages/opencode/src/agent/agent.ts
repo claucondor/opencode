@@ -11,6 +11,7 @@ import { ProviderTransform } from "../provider/transform"
 import PROMPT_GENERATE from "./generate.txt"
 import PROMPT_COMPACTION from "./prompt/compaction.txt"
 import PROMPT_EXPLORE from "./prompt/explore.txt"
+import PROMPT_ORCHESTRATOR from "./prompt/orchestrator.txt"
 import PROMPT_SUMMARY from "./prompt/summary.txt"
 import PROMPT_TITLE from "./prompt/title.txt"
 import { PermissionNext } from "@/permission/next"
@@ -127,6 +128,23 @@ export namespace Agent {
         mode: "subagent",
         native: true,
       },
+      orchestrator: {
+        name: "orchestrator",
+        description: "Multi-agent orchestrator. Takes any task and builds a team to execute it. Never works alone — always delegates to specialized teammates and coordinates their results.",
+        prompt: PROMPT_ORCHESTRATOR,
+        model: { providerID: "opencode-go", modelID: "qwen3.5-plus" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "primary",
+        native: true,
+      },
       explore: {
         name: "explore",
         permission: PermissionNext.merge(
@@ -144,6 +162,12 @@ export namespace Agent {
             external_directory: {
               [Truncate.GLOB]: "allow",
             },
+            // Team communication tools — needed when explore is spawned as a teammate
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
           }),
           user,
         ),

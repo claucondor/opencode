@@ -68,7 +68,9 @@ Use MAX_SAFE_N and FEE_PER_ENTRY above as inputs. Do not re-measure.
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- After completing your sweep: send your full output directly to economic-designer.
-- If storage-architect ran before you: include the CU delta vs baseline so they can confirm savings.
+Write your profiler output to a file (e.g. `cu-report.md`) before sending any message.
+Send only a Handoff Block via team_message with the file path and key numbers (MAX_SAFE_N, FEE_PER_ENTRY).
+
+- economic-designer: send Handoff Block with path to report file immediately after completing sweep.
+- storage-architect: if they ran before you, include the CU delta in your Handoff Block.
 - Do not wait for team-lead to relay your numbers.

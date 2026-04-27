@@ -29,8 +29,8 @@ When you need deeper detail, call `skill("flow-react-sdk")` then read the specif
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- cadence-deploy: your source of contract addresses and available transactions/scripts.
-  Wait for their SendMessage with deploy output before configuring FlowProvider and hooks.
-- cross-vm-bridge: if the frontend needs to interact with EVM contracts, ask them for ABI and addresses.
-- After completing your UI, notify team-lead with a summary of what was built and where files are.
+Write all UI files to disk. Send only a Handoff Block via team_message — never paste component code into a message.
+
+- cadence-deploy: wait for their Handoff Block with the contract address before configuring FlowProvider.
+- cross-vm-bridge: if EVM interaction is needed, send them a short message asking for ABI + addresses.
+- team-lead: when done, send Handoff Block listing output files and a one-line summary of what was built.

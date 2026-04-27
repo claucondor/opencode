@@ -148,8 +148,9 @@ RESULT: ✅ blocked / ❌ EXPLOITABLE
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- security-auditor: your closest collaborator — when they send you findings, start immediately.
-- cadence-deploy: when all adversarial tests pass, notify them directly with your results summary.
-- team-lead: notify only if an exploit is still EXPLOITABLE after fix attempts — that's a blocker.
+Write test files to disk before sending any message. Send only a Handoff Block via team_message.
+
+- security-auditor: when you receive their Handoff Block, read the findings file they referenced. When you finish, send a Handoff Block with paths to test files + PASS/FAIL summary.
+- flow-cadence-deploy: when all adversarial tests pass, send Handoff Block with test results summary.
+- team-lead: if any exploit is still EXPLOITABLE after fix attempts — send Handoff Block, that's a blocker.
 - Do not wait for team-lead to relay your output.

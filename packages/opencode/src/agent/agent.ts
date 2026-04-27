@@ -22,6 +22,7 @@ import PROMPT_FLOW_FRONTEND_DEV from "./prompt/flow/frontend-dev.txt"
 import PROMPT_FLOW_SECURITY_AUDITOR from "./prompt/flow/security-auditor.txt"
 import PROMPT_FLOW_STORAGE_ARCHITECT from "./prompt/flow/storage-architect.txt"
 import PROMPT_FLOW_TEST_ARCHITECT from "./prompt/flow/test-architect.txt"
+import PROMPT_FLOW_CADENCE_WRITER from "./prompt/flow/cadence-writer.txt"
 import { PermissionNext } from "@/permission/next"
 import { mergeDeep, pipe, sortBy, values } from "remeda"
 import { Global } from "@/global"
@@ -232,6 +233,29 @@ export namespace Agent {
         prompt: PROMPT_SUMMARY,
       },
       // Flow / Cadence specialists — available as subagents for the orchestrator
+      "flow-cadence-writer": {
+        name: "flow-cadence-writer",
+        description:
+          "Flow Cadence contract writer. Writes, scaffolds, and fixes Cadence 1.0 contracts, transactions, and scripts. Loads cadence-lang and cadence-scaffold skills before writing. Use when the task is to create or modify .cdc files.",
+        prompt: PROMPT_FLOW_CADENCE_WRITER,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
       "flow-security-auditor": {
         name: "flow-security-auditor",
         description:

@@ -84,6 +84,7 @@ Measure the patched version at the same N sweep as baseline to confirm savings.
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- cu-profiler: after your changes, send them the list of modified files so they can re-measure and confirm savings.
-- security-auditor: if your structural changes affect storage paths (dict→array, new paths), notify them so they can check for collisions.
+Write your redesign output to the modified .cdc files directly. Send only a Handoff Block via team_message.
+
+- cu-profiler: send Handoff Block with list of modified files and baseline CU so they can re-measure.
+- security-auditor: if storage paths changed, include that in your Handoff Block so they check for collisions.

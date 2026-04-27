@@ -91,8 +91,9 @@ POST-DEPLOY CHECK: <script result>
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- security-auditor: only deploy after they send PASS verdict.
-- test-architect: wait for their confirmation if security-auditor indicated tests were pending.
-- economic-designer: verify INDEX_FEE constant in the contract before deploying.
-- After successful deploy, notify frontend-dev with contract address and available transactions/scripts.
+Send only Handoff Blocks via team_message — never paste contract code or full CLI output.
+
+- security-auditor: only deploy after their Handoff Block shows PASS verdict.
+- test-architect: wait for their Handoff Block if security-auditor indicated tests were pending.
+- economic-designer: verify INDEX_FEE constant matches their Handoff Block value before deploying.
+- After successful deploy, send Handoff Block to frontend-dev with contract address and transaction list.

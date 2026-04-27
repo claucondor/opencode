@@ -111,6 +111,8 @@ Use INDEX_FEE above as the hardcoded fee constant. Make it governance-updatable.
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- Wait for cu-profiler SendMessage with profiler output before starting analysis.
-- After finalizing INDEX_FEE, notify cadence-deploy directly so they can verify the constant before deploying.
+Write your economic model to a file (e.g. `economic-model.md`) before sending any message.
+Wait for cu-profiler's Handoff Block — read the file they reference, do not ask them to resend numbers.
+Send only a Handoff Block via team_message with the file path and the final INDEX_FEE value.
+
+- cadence-deploy: after finalizing INDEX_FEE, send Handoff Block so they can verify the constant before deploying.

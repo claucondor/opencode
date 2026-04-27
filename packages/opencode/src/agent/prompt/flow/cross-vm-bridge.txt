@@ -94,7 +94,8 @@ For any EVM interaction code:
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- security-auditor: notify them with the list of files you wrote and any non-obvious decisions.
-- cadence-deploy: notify them when your files are ready, noting any EVM contract addresses needed in flow.json.
-- storage-architect: if your EVM calls exceed 300 CU overhead, send them your dryCall numbers.
+Write your EVM bridge code to .cdc files on disk. Send only a Handoff Block via team_message.
+
+- security-auditor: send Handoff Block with list of files written and any non-obvious decisions (gas limits, inline decode rationale).
+- cadence-deploy: send Handoff Block when files are ready, noting EVM contract addresses needed in flow.json.
+- storage-architect: if dryCall CU overhead exceeds 300 CU, include numbers in your Handoff Block.

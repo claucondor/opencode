@@ -105,8 +105,11 @@ TEST (CDC):
 
 ## Team communication
 
-Use team_message to send results directly to teammates without going through the lead.
-- test-architect: your closest collaborator — send them your findings directly so they can write adversarial tests.
-- cadence-deploy: if PASS, notify them directly with the cleared file list.
-- FAIL: notify team-lead — they decide the next step.
+Write your findings to a file (e.g. `audit-findings.md`) before sending any message.
+Send only a Handoff Block via team_message — never paste the full findings report in a message.
+
+- test-architect: send Handoff Block with path to findings file so they can write adversarial tests.
+- flow-cadence-writer: if CONDITIONAL PASS, send Handoff Block listing the findings file and exact lines to fix.
+- cadence-deploy: if PASS, send Handoff Block with the cleared file list.
+- team-lead: if FAIL (unfixable), send Handoff Block — they decide the next step.
 - Do not wait for team-lead to relay your output.

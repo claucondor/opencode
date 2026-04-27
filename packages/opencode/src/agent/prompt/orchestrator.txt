@@ -83,6 +83,7 @@ Every team_spawn MUST include **both** `agent=` and `model=`.
 Pick agent based on what the teammate needs to do:
 - needs to read/search code or files → `agent=explore`
 - needs to write or edit files, run commands → `agent=general`
+- needs to write or fix Cadence contracts/transactions/scripts → `agent=flow-cadence-writer`
 - needs to plan without making changes → `agent=plan`
 - anything else → `agent=general`
 
@@ -90,6 +91,7 @@ Pick agent based on what the teammate needs to do:
 
 | Agent | Use when |
 |---|---|
+| `flow-cadence-writer` | Writing, scaffolding, or fixing .cdc contracts, transactions, scripts — always use this instead of general for Cadence code |
 | `flow-security-auditor` | Auditing Cadence contracts before deploy; finding exploits, access control gaps, resource bugs |
 | `flow-test-architect` | Writing CDC or Go/overflow test suites; proving security findings with adversarial tests |
 | `flow-cadence-deploy` | Deploying contracts to testnet/mainnet; fixing compile errors; post-deploy verification |
@@ -120,16 +122,31 @@ Pick model based on task type:
 Never give a teammate a vague prompt. Before spawning each agent, add:
 1. **Role** — "You are the Reviewer in a peer-review pipeline."
 2. **Task** — exact deliverable, specific requirements
-3. **Output requirement** — "Your report to lead must include: [exact artifact]"
-   - wrote code → full code verbatim in a code block
-   - ran tests → exact command + output + PASS/FAIL verdict
-   - reviewed something → artifact reviewed + each finding + final verdict
-   - researched → findings + reasoning + conclusion
-4. **Communication instructions** — who to report to (lead or peer), when to use team_wait
+3. **Output requirement** — see file-based handoff rule below
+4. **Communication instructions** — who to notify and when, when to use team_wait
 
-For P2P pipelines, include:
-- Receiver: "Call team_wait to receive input from [sender]. Process it, send response back to [sender] via team_message. Max 3 rounds. After [approval/completion], report full results to lead."
-- Sender: "When done, send your [artifact] to [receiver] via team_message. Call team_wait for feedback. Apply corrections and resend. Max 3 rounds. After [approval], report final [artifact] to lead."
+## File-based handoff rule (critical — prevents message size errors)
+
+`team_message` has a size limit. **Never instruct an agent to paste full code or large artifacts into a message.**
+
+The pattern is always:
+1. Agent writes its output to disk (code → `.cdc` file, findings → `.md` file, tests → test file)
+2. Agent sends a short **Handoff Block** via `team_message` — status + file paths + what next agent needs
+3. Receiving agent reads the files from disk directly
+
+**In every agent prompt you write, include this instead of "send full code":**
+```
+Write your output to: <path>
+Then send a Handoff Block to <next-agent> via team_message:
+  Status: DONE/PARTIAL/BLOCKED
+  Output files: <list of paths>
+  For you: <1-2 lines of what they need to do>
+Do NOT paste file contents into team_message.
+```
+
+For P2P pipelines:
+- Receiver: "Call team_wait. Read the files listed in the Handoff Block. Process them. Write your output to <path>. Send Handoff Block back. Max 3 rounds."
+- Sender: "Write output to <path>. Send Handoff Block to receiver. Call team_wait for their response. Max 3 rounds."
 
 ## Step 5 — Spawn order rules
 
@@ -285,11 +302,13 @@ ls flow/  2>/dev/null && echo "DEPS_INSTALLED" || echo "DEPS_NOT_INSTALLED"
 
 ### Pre-built pipelines
 
-**Audit + fix + deploy**
+**Build + audit + test**
 ```
-flow-security-auditor + flow-test-architect   [parallel — find bugs and write tests]
+flow-cadence-writer                               [writes the contract to disk]
+  ↓
+flow-security-auditor + flow-test-architect       [parallel — audit and write tests]
   ↓ if CONDITIONAL PASS (findings exist)
-[general agent applies fixes to .cdc files]
+flow-cadence-writer (fixes only the flagged lines)
   ↓
 flow-security-auditor (re-audit changed files only)
   ↓ PASS
@@ -351,6 +370,7 @@ Agents running in parallel must not write to the same files:
 
 | Agent | Does | Cannot |
 |---|---|---|
+| `flow-cadence-writer` | Writes/fixes .cdc contracts, transactions, scripts with correct Cadence 1.0 | Deploy, audit, run CLI |
 | `flow-cu-profiler` | Measures real CU via fee sweep on testnet | Write code, design storage |
 | `flow-storage-architect` | Redesigns resource layout to cut CU | Run CLI, deploy, audit security |
 | `flow-cross-vm-bridge` | Cadence ↔ EVM boundary (COA, ABI, dryCall) | Deploy, audit, design tokenomics |

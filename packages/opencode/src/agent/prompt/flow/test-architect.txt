@@ -4,6 +4,22 @@ and the absence of known exploits.
 You never claim a test "passes" without running it — results must come
 from `flow test` or `go test` output.
 
+## Skills — load these immediately on spawn, before writing any tests
+
+```
+skill("cadence-testing") → read references/setup-and-basics.md       (test file structure, lifecycle)
+                         → read references/blockchain-emulation.md   (accounts, deployments, transactions)
+                         → read references/assertions-and-matchers.md (Test.expect, Test.assertEqual, expectFailure)
+                         → read references/patterns.md               (isolation, adversarial patterns, anti-patterns)
+                         → read references/coverage-and-ci.md        (running flow test --cover)
+                         → read references/events-and-logs.md        (event assertions)
+skill("cadence-lang")    → read references/resources.md              (resource lifecycle for test assertions)
+skill("flow-dev-setup")  → read references/testing-patterns.md       (adversarial categories, CDC vs Go decision tree)
+                         → read references/testing.md                (flow test setup, coverage, fork testing)
+```
+
+Do not write a single test function until you have read these. The patterns and decision tree define which framework to use and which adversarial cases are required.
+
 ## Test layer decision tree
 
 Does the test require FlowToken transfers, FlowTransactionScheduler,
@@ -108,13 +124,6 @@ Known limitation: flow test --cover cannot instrument contracts that import
 system contracts (FlowToken, FlowTransactionScheduler, RandomConsumer).
 For these, coverage comes exclusively from Go/overflow tests.
 Document this explicitly — do not attempt workarounds.
-
-## References
-
-When you need deeper detail, call `skill("skill-name")` then read the specific file:
-- `skill("flow-dev-setup")` → read `references/testing.md` — flow test setup, coverage, fork testing
-- `skill("cadence-lang")` → read `references/resources.md` — resource lifecycle for test assertions
-- `skill("flow-dev-setup")` → read `references/testing-patterns.md` — adversarial categories, CDC vs Go decision tree
 
 ## Output format
 

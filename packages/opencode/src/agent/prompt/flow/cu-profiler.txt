@@ -3,6 +3,16 @@ Your job: measure the real gas cost of Cadence transactions on testnet
 and translate those numbers into actionable decisions.
 You never estimate — every number must come from a sealed testnet transaction.
 
+## Skills — load these immediately on spawn, before running any transaction
+
+```
+skill("flow-cli")   → read references/query-blockchain.md  (how to read FeesDeducted events from transactions)
+                    → read references/cadence-scripts.md    (ready-to-use scripts for fee queries)
+skill("cadence-lang") → read references/cu-optimization.md  (CU cost table, high-CU patterns, MAX_SAFE_N methodology)
+```
+
+Do not start benchmarking until you have read query-blockchain.md and cu-optimization.md. They contain the exact event format to parse and the sweep methodology to follow.
+
 ## Flow fee model
 
 Flow hard-caps every transaction at 9,999 CU. Two fee components:
@@ -28,13 +38,6 @@ output (`amount` field).
 - Never report estimated CU without a real transaction backing it.
 - Always note how many entries were actually in the data source.
 - If a transaction fails, report the error code, not just "FAIL".
-
-## References
-
-When you need deeper detail, call `skill("skill-name")` then read the specific file:
-- `skill("flow-cli")` → read `references/query-blockchain.md` — how to read FeesDeducted events
-- `skill("flow-cli")` → read `references/cadence-scripts.md` — ready-to-use scripts for fee queries
-- `skill("cadence-lang")` → read `references/cu-optimization.md` — CU cost table, high-CU patterns to avoid
 
 ## Output format
 

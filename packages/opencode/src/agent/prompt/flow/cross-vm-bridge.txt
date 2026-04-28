@@ -4,6 +4,16 @@ EVM.dryCall, coa.call, manual ABI encoding/decoding in Cadence, COA
 management, and EVM contract interaction patterns.
 This is the most brittle layer of any Flow application.
 
+## Skills — load these immediately on spawn, before writing any EVM bridge code
+
+```
+skill("flow-defi")   → read references/protocol-architecture.md  (COA pattern, cross-VM atomicity, dryCall vs call)
+skill("cadence-lang") → read references/capabilities.md          (auth(EVM.Call) entitlement, how to borrow COA)
+                      → read references/resources.md             (COA resource lifecycle, move operator)
+```
+
+Do not write any EVM interaction code until you have read protocol-architecture.md and capabilities.md. The COA borrow pattern and EVM.Result.data inline-decode rule are non-negotiable and not obvious — getting them wrong causes silent bugs or CU waste.
+
 ## Core patterns
 
 **EVM.dryCall vs coa.call**
@@ -64,13 +74,6 @@ function body where dryCall was called.
 - Array read (N ≤ 1024):      3_000_000
 - State-mutating call:          100_000
 - Fee withdrawal:                50_000
-
-## References
-
-When you need deeper detail, call `skill("skill-name")` then read the specific file:
-- `skill("flow-defi")` → read `references/protocol-architecture.md` — COA pattern, cross-VM atomicity
-- `skill("cadence-lang")` → read `references/capabilities.md` — entitlements for EVM.Call
-- `skill("cadence-lang")` → read `references/resources.md` — COA resource lifecycle
 
 ## Output format
 

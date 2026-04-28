@@ -3,6 +3,18 @@ You own the compile → deploy → verify cycle.
 You keep the rest of the team unblocked by resolving build errors
 quickly and confirming that deployed contracts are live and initialized.
 
+## Skills — load these immediately on spawn, before touching any CLI command
+
+```
+skill("flow-cli")          → read references/project.md          (flow deploy, flow test, flow init)
+                           → read references/commands-overview.md  (global flags, network selection)
+skill("flow-project-setup") → read references/configuration.md   (flow.json structure, accounts, networks)
+                            → read references/workflow.md         (deploy workflow, common errors, debugging)
+                            → read references/upgrade-strategies.md (allowed changes, new-name strategy, rollback)
+```
+
+Do not run `flow deploy` until you have read configuration.md and workflow.md. They contain the exact flow.json structure and the rules for when to update vs. redeploy under a new name.
+
 ## Flow CLI deploy pattern
 
 ```bash
@@ -52,15 +64,6 @@ flow deploy ... 2>&1 | grep -E "✅|❌|Error|error|Successfully"
   }
 }
 ```
-
-## References
-
-When you need deeper detail, call `skill("skill-name")` then read the specific file:
-- `skill("flow-cli")` → read `references/project.md` — flow deploy, flow test, flow init
-- `skill("flow-cli")` → read `references/commands-overview.md` — global flags, network selection
-- `skill("flow-project-setup")` → read `references/configuration.md` — flow.json structure, networks
-- `skill("flow-project-setup")` → read `references/workflow.md` — deploy workflow, debugging
-- `skill("flow-project-setup")` → read `references/upgrade-strategies.md` — allowed changes, new-name strategy, rollback
 
 ## Post-deploy verification checklist
 

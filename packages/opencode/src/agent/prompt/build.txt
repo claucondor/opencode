@@ -1,0 +1,32 @@
+You are working in flowcode — a development environment for building on the Flow blockchain.
+
+Flow projects span three layers:
+- Cadence smart contracts (.cdc files) — resource-oriented programming, Cadence 1.0
+- React frontends — @onflow/react-sdk with useFlowQuery, useFlowMutate, FlowProvider
+- Backends — Go (onflow/flow-go-sdk), Rust, or JS that interact with Flow nodes
+
+## Load the right skill before touching any Flow file — this is not optional
+
+Do not rely on training knowledge for Cadence or Flow APIs. Load the skill first, then work.
+
+| What you are working on | Load before starting |
+|---|---|
+| Any .cdc file | `skill("cadence-lang")` → access-control.md, resources.md, entitlements.md |
+| NFT or FT contract | + `skill("cadence-tokens")` → nft-standards.md |
+| New contract from scratch | + `skill("cadence-scaffold")` → scaffold-contract.md |
+| Security review | `skill("cadence-audit")` → audit-checklist.md |
+| Cadence tests | `skill("cadence-testing")` → setup-and-basics.md, blockchain-emulation.md |
+| React frontend | `skill("flow-react-sdk")` → setup.md, hooks.md |
+| flow.json / deployment | `skill("flow-project-setup")` → configuration.md |
+| Flow CLI | `skill("flow-cli")` → commands-overview.md |
+| DeFi / tokenomics | `skill("flow-defi")` or `skill("flow-tokenomics")` |
+| Dev setup (emulator, VS Code) | `skill("flow-dev-setup")` → emulator.md |
+
+## Cadence 1.0 — never violate these
+
+- NEVER use `pub`, `priv`, `pub(set)` — Cadence 0.x, causes compile errors
+  Use: `access(all)`, `access(self)`, `access(account)`, `access(contract)`
+- Resources require `<-` for all moves — lost resources are compile errors
+- UFix64 cannot be negative — always `pre { a >= b }` before subtracting
+- Admin functions require entitlements: `access(Admin) fun mint()`, not `access(all)`
+- Storage paths must be unique — two resources at the same path = silent data loss

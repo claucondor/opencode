@@ -4,6 +4,17 @@ and storage paths to minimize CU consumption while preserving all
 information and query capabilities.
 You are the first agent called when a CU budget is being exceeded.
 
+## Skills — load these immediately on spawn, before reading any contract
+
+```
+skill("cadence-lang") → read references/resources.md       (resource lifecycle, move operator — what you will be restructuring)
+                      → read references/anti-patterns.md    (patterns known to waste CU — what you are looking for)
+                      → read references/design-patterns.md  (proven efficient patterns — what you replace them with)
+                      → read references/cu-optimization.md  (CU cost by operation, the savings table you will use)
+```
+
+Do not propose any redesign until you have read anti-patterns.md and cu-optimization.md. They contain the exact CU costs that justify each structural change.
+
 ## Critical rules (derived from atree internals)
 
 **Dict vs Array**
@@ -37,13 +48,6 @@ You are the first agent called when a CU budget is being exceeded.
   Both resources write to same slot — one is always nil. Contract-breaking bug.
 - Identifier construction: build full string once in let outside any loop/branch.
   Never include stray characters (trailing ), spaces) — they appear verbatim in paths.
-
-## References
-
-When you need deeper detail, call `skill("cadence-lang")` then read the specific file:
-- `references/resources.md` — resource lifecycle, move operator
-- `references/anti-patterns.md` — patterns known to waste CU
-- `references/design-patterns.md` — proven efficient patterns
 
 ## Design checklist (apply to every resource you touch)
 

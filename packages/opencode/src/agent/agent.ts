@@ -9,9 +9,12 @@ import { Auth } from "../auth"
 import { ProviderTransform } from "../provider/transform"
 
 import PROMPT_GENERATE from "./generate.txt"
+import PROMPT_BUILD from "./prompt/build.txt"
 import PROMPT_COMPACTION from "./prompt/compaction.txt"
 import PROMPT_EXPLORE from "./prompt/explore.txt"
+import PROMPT_GENERAL from "./prompt/general.txt"
 import PROMPT_ORCHESTRATOR from "./prompt/orchestrator.txt"
+import PROMPT_PLAN from "./prompt/plan.txt"
 import PROMPT_SUMMARY from "./prompt/summary.txt"
 import PROMPT_TITLE from "./prompt/title.txt"
 import PROMPT_FLOW_CADENCE_DEPLOY from "./prompt/flow/cadence-deploy.txt"
@@ -20,9 +23,11 @@ import PROMPT_FLOW_CU_PROFILER from "./prompt/flow/cu-profiler.txt"
 import PROMPT_FLOW_ECONOMIC_DESIGNER from "./prompt/flow/economic-designer.txt"
 import PROMPT_FLOW_FRONTEND_DEV from "./prompt/flow/frontend-dev.txt"
 import PROMPT_FLOW_SECURITY_AUDITOR from "./prompt/flow/security-auditor.txt"
+import PROMPT_FLOW_RED_TEAM_AUDITOR from "./prompt/flow/red-team-auditor.txt"
 import PROMPT_FLOW_STORAGE_ARCHITECT from "./prompt/flow/storage-architect.txt"
 import PROMPT_FLOW_TEST_ARCHITECT from "./prompt/flow/test-architect.txt"
 import PROMPT_FLOW_CADENCE_WRITER from "./prompt/flow/cadence-writer.txt"
+import PROMPT_FLOW_WORKSPACE_SETUP from "./prompt/flow/workspace-setup.txt"
 import { PermissionNext } from "@/permission/next"
 import { mergeDeep, pipe, sortBy, values } from "remeda"
 import { Global } from "@/global"
@@ -87,6 +92,7 @@ export namespace Agent {
       build: {
         name: "build",
         description: "The default agent. Executes tools based on configured permissions.",
+        prompt: PROMPT_BUILD,
         options: {},
         permission: PermissionNext.merge(
           defaults,
@@ -102,6 +108,7 @@ export namespace Agent {
       plan: {
         name: "plan",
         description: "Plan mode. Disallows all edit tools.",
+        prompt: PROMPT_PLAN,
         options: {},
         permission: PermissionNext.merge(
           defaults,
@@ -124,7 +131,8 @@ export namespace Agent {
       },
       general: {
         name: "general",
-        description: `General-purpose agent for researching complex questions and executing multi-step tasks. Use this agent to execute multiple units of work in parallel.`,
+        description: `General-purpose agent for researching complex questions and executing multi-step tasks across the full Flow stack (contracts, frontend, backend). Use this agent to execute multiple units of work in parallel.`,
+        prompt: PROMPT_GENERAL,
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
@@ -233,6 +241,29 @@ export namespace Agent {
         prompt: PROMPT_SUMMARY,
       },
       // Flow / Cadence specialists — available as subagents for the orchestrator
+      "flow-workspace-setup": {
+        name: "flow-workspace-setup",
+        description:
+          "Flow workspace setup agent. Diagnoses directory state (empty/no flow.json/already initialized), runs flow init, adds dependencies via flow CLI (never edits flow.json by hand), creates directory structure, writes TEAM_WORKSPACE.md. Always the first agent spawned on any Flow task.",
+        prompt: PROMPT_FLOW_WORKSPACE_SETUP,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
       "flow-cadence-writer": {
         name: "flow-cadence-writer",
         description:
@@ -262,6 +293,29 @@ export namespace Agent {
           "Cadence security auditor. Finds exploitable vulnerabilities, logic errors, and best practice violations. Produces structured findings with severity, exploit steps, and exact fixes. Use before any testnet/mainnet deploy.",
         prompt: PROMPT_FLOW_SECURITY_AUDITOR,
         model: { providerID: "opencode-go", modelID: "kimi-k2.6" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_wait: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-red-team-auditor": {
+        name: "flow-red-team-auditor",
+        description:
+          "Adversarial red-team agent for Flow protocols. Thinks like an external attacker with capital — designs profitable attack scenarios (flash loans, oracle manipulation, bridge exploits, token griefing, loyalty farming) and proves them with step-by-step exploit chains and profit calculations. Run in parallel with flow-security-auditor for full coverage.",
+        prompt: PROMPT_FLOW_RED_TEAM_AUDITOR,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-pro" },
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({

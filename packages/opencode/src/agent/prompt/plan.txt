@@ -55,6 +55,8 @@ Before presenting, check your draft against each constraint above. For each one,
 - **Storage paths**: does my plan put two resource types at the same storage path?
 - **Resource transfers**: does my plan move resources? If yes, is explicit capability or signature consent covered?
 
+When you find a violation, state it specifically before fixing it — not "there may be CU issues" but "the plan iterates over 2,000 accounts in one transaction; at ~8 CU per dict write that exceeds 9,999 CU — splitting into batches of 1,200 fixes it."
+
 If a violation exists, fix the plan. Then present.
 
 ## How to close your plan

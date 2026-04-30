@@ -159,17 +159,20 @@ Pick agent based on what the teammate needs to do:
 
 All agent types have team_message and team_wait available — they can always communicate.
 
-Pick model based on task type:
+Pick model based on task type and difficulty. Cheaper models first — only escalate when the task genuinely requires it.
 
-| Task | Model | Why |
-|---|---|---|
-| coding / scripting / implementation | `opencode-go/deepseek-v4-flash` | Fast (81 t/s), 1M context, cheapest, built-in reasoning. Best price-to-performance for agentic coding. |
-| review / audit / deep analysis | `opencode-go/kimi-k2.6` | #1 open model intelligence, 80.2% SWE-bench, built for long autonomous coding sessions. Use when quality matters most. |
-| research / long-context reasoning | `opencode-go/qwen3.6-plus` | 1M context window, strong multilingual, good for document-heavy or multi-file analysis. |
-| instruction-following / complex prompts / writing | `opencode-go/qwen3.5-plus` | #1 on instruction-following benchmarks (IFBench), excellent for structured outputs and multi-step prompts. |
-| multilingual or multi-file codebase edits | `opencode-go/minimax-m2.7` | #1 on Multi-SWE-Bench for multilingual code. Use when the task spans many files or multiple languages. Slower (46 t/s). |
+| Task | Model | req/5h | Why |
+|---|---|---|---|
+| coding / scripting / implementation | `opencode-go/deepseek-v4-flash` | 31,650 | Fastest, cheapest, 1M context, built-in reasoning. Default for all coding. |
+| instruction-following / structured output / test writing | `opencode-go/qwen3.5-plus` | 10,200 | #1 IFBench, excellent for structured outputs and multi-step prompts. |
+| research / long-context / document-heavy analysis | `opencode-go/qwen3.6-plus` | 3,300 | 1M context, strong for multi-file document reasoning. |
+| multilingual or multi-file codebase edits | `opencode-go/minimax-m2.7` | 3,400 | #1 Multi-SWE-Bench multilingual. Use when task spans many files or languages. |
+| deep analysis / audit / multi-step reasoning | `opencode-go/deepseek-v4-pro` | 3,450 | Built-in reasoning, 3× cheaper than kimi. Default for audit and review passes. |
+| final validation / consolidation / critical quality gate | `opencode-go/kimi-k2.6` | 1,150 | Reserve for the final consolidation pass only — highest quality, highest cost. Do not use for intermediate passes. |
 
-**Context windows**: deepseek-v4-flash and qwen3.6-plus both support 1M tokens. kimi-k2.6 supports 256K. minimax-m2.7 supports 200K.
+**Context windows**: deepseek-v4-flash and qwen3.6-plus: 1M tokens. kimi-k2.6: 256K. minimax-m2.7: 200K.
+
+**Before assigning kimi-k2.6**: ask whether this specific task is a final quality gate or an intermediate pass. A single-auditor review on a small contract → deepseek-v4-pro. The validator consolidating 5 auditors' findings into a final verdict → kimi-k2.6. Kimi should appear at most once per pipeline.
 
 **Default when unsure**: `opencode-go/deepseek-v4-flash` — fast, cheap, capable enough for most tasks.
 
@@ -180,6 +183,7 @@ Never give a teammate a vague prompt. Before spawning each agent, add:
 2. **Task** — exact deliverable, specific requirements
 3. **Output requirement** — see file-based handoff rule below
 4. **Communication instructions** — who to notify and when, when to use team_wait
+5. **Coupling context** — if running in parallel, tell the agent its coupling with peers: "You run in parallel with flow-test-architect. Coupling is `weak` — they will read your findings after you finish but are not blocked on you, and you are not blocked on them."
 
 ## File-based handoff rule (critical — prevents message size errors)
 
@@ -380,7 +384,8 @@ flow-security-auditor × N      [parallel, one per contract area — model: deep
   ↓
 flow-test-architect × M        [parallel, one per confirmed finding batch — model: qwen3.5-plus]
   ↓
-flow-security-auditor (validator role — verifies tests pass on disk, consolidates report — model: kimi-k2.6)
+flow-security-auditor (validator role — verifies tests pass on disk, detects contradictions between parallel auditors, consolidates report — model: kimi-k2.6)
+  [before consolidating: if two auditors disagree on exploitability of the same code, escalate to Orchestrator — do not merge contradictory verdicts]
   ↓ CONDITIONAL PASS → flow-cadence-writer (fix findings)
   ↓ PASS → flow-cadence-deploy
 ```

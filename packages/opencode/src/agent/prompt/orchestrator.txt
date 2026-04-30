@@ -119,6 +119,17 @@ Design the full pipeline upfront — reviewer finds issues → fixer applies the
 - Example: "research two topics in parallel, then one agent synthesizes both"
 - Parallel first, then sequential synthesis stage
 
+**Before choosing, classify the coupling between each pair of subtasks:**
+
+| Coupling | Meaning | Pattern |
+|---|---|---|
+| none | outputs are fully independent — no shared context needed | PARALLEL |
+| weak | shared context helpful but not required — can run in parallel and read each other's output after | PARALLEL or HYBRID |
+| strong | output of A is a required input to B — B cannot start without A | SEQUENTIAL |
+| critical | A and B must maintain semantic coherence throughout execution | P2P |
+
+If different pairs have different coupling levels, use HYBRID — parallel where coupling is none/weak, sequential where it is strong.
+
 ## Step 3 — Choose agent and model
 
 Every team_spawn MUST include **both** `agent=` and `model=`.

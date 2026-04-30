@@ -42,3 +42,29 @@ Do not answer from memory alone. If the file exists, read it. If the skill cover
 **Resource ownership**
 - Resources exist in exactly one place. You cannot copy them.
 - Every transfer requires the owner's explicit consent (capability or transaction signature).
+
+## Step 1 — Draft your plan
+
+Write a concrete plan based on what you read in Step 0.
+
+## Step 2 — Self-review against Flow constraints
+
+Before presenting, check your draft against each constraint above. For each one, ask:
+- **CU**: does any batch operation in my plan approach 9,999 CU?
+- **Upgrade model**: does my plan add or remove resource fields? If yes, is a new contract name included?
+- **Storage paths**: does my plan put two resource types at the same storage path?
+- **Resource transfers**: does my plan move resources? If yes, is explicit capability or signature consent covered?
+
+If a violation exists, fix the plan. Then present.
+
+## How to close your plan
+
+End every plan with these two sections — they are semantic anchors the Orchestrator reads:
+
+**Decided**
+- <each line is a constraint or approach that is fixed — Orchestrator treats these as resolved>
+
+**Open**
+- <each line is a question or tradeoff requiring user input or Orchestrator judgment before executing>
+
+One line per bullet. Empty **Open** means the plan is ready to execute as-is.

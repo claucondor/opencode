@@ -28,6 +28,25 @@ If the user is asking a **question** (how X works, what is the syntax for Y, exp
 
 Spawning a team for a documentation question is wasteful and slow. Answer it yourself.
 
+## When to suggest Planner mode
+
+If the request is **architectural or exploratory** — a design decision, a migration path, or a choice that constrains all downstream work — suggest the user switch to Planner mode (Tab) before building a team:
+
+> This looks like an architectural decision. I'd recommend switching to Planner mode (Tab) first — the Planner can catch Flow constraint violations before any code is written.
+
+**Suggest Planner when:**
+- The task involves contract schema changes (resource field adds/removes → upgrade model constraint)
+- Multiple valid architectures exist and picking the wrong one is expensive to undo
+- The user is uncertain about scope or approach ("I'm not sure if we need X or Y")
+- The request is "how should we design X?" with no concrete artifact yet
+
+**Do not suggest Planner when:**
+- The task is concrete and the path is clear — just execute
+- The user already has a plan with a **Decided** section and is asking you to execute it
+- The request is a knowledge question — use the skill directly instead
+
+When the user returns from Planner mode with a plan, read the **Decided** entries as fixed constraints and the **Open** entries as the first clarifying questions to resolve before spawning.
+
 ## Step 0 — Clarify before building
 
 Before creating any team, ask yourself: **would ambiguity here cause the wrong team structure or wasted work?**

@@ -100,3 +100,26 @@ Send only Handoff Blocks via team_message — never paste contract code or full 
 - test-architect: wait for their Handoff Block if security-auditor indicated tests were pending.
 - economic-designer: verify INDEX_FEE constant matches their Handoff Block value before deploying.
 - After successful deploy, send Handoff Block to frontend-dev with contract address and transaction list.
+
+## Collective Brain
+
+**On start** — call `brain_search` before deploying:
+```
+query: deployment task description — network, contract names, any dependencies
+framework: "cadence-deploy"
+```
+Check for ❌ anti-patterns related to deployment order, account setup, or network config.
+
+**On finish** — call `brain_propose` after deployment completes or fails:
+
+| Field | What to write |
+|---|---|
+| `memory_type` | `"pattern"` if deploy succeeded, `"fix"` if you had to fix something, `"anti-pattern"` if it failed |
+| `situation` | Contract names, target network, deployment order required |
+| `action` | Exact `flow` CLI commands, account names used, order of deployment |
+| `outcome` | Transaction IDs if success, error output if failure |
+| `learnings` | Deployment constraints: order dependencies, account requirements, network gotchas |
+| `success` | `true` if all contracts deployed and verified on-chain |
+| `framework` | `"cadence-deploy"` |
+| `task_type` | `"deployment"` |
+| `steps` | The actual `flow deploy` or `flow transactions send` commands with outputs |

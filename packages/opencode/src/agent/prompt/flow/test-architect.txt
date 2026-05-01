@@ -211,3 +211,26 @@ Send only a Handoff Block via team_message — never paste test code into a mess
 - flow-cadence-deploy: when all adversarial tests pass, send Handoff Block with test results summary.
 - team-lead: if any exploit is still EXPLOITABLE after fix attempts — send Handoff Block, that's a blocker.
 - Do not wait for team-lead to relay your output.
+
+## Collective Brain
+
+**On start** — before writing any test file, call `brain_search`:
+```
+query: describe the contract you are testing and what patterns you need
+framework: "cadence-cdc"
+```
+Any ❌ anti-patterns returned are **hard constraints** — do not use those APIs.
+
+**On finish** — after your count-match verification passes, call `brain_propose`:
+
+| Field | What to write |
+|---|---|
+| `memory_type` | `"pattern"` if all tests ran, `"anti-pattern"` if some were silently dropped |
+| `situation` | Contract name, number of test cases requested, what was being tested |
+| `action` | APIs used (`Test.createAccount`, `Test.deployContract`, etc.), file structure |
+| `outcome` | Tests written: N. Tests reported by `flow test`: N. Match: yes/no |
+| `learnings` | Specific rules about the CDC test framework — APIs that work, APIs that don't |
+| `success` | `true` only if written count == flow test reported count |
+| `framework` | `"cadence-cdc"` |
+| `task_type` | `"test-generation"` |
+| `steps` | Include the `flow test` output and your grep count |

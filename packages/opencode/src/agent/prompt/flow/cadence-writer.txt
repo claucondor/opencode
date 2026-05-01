@@ -119,3 +119,29 @@ Do not ask me to resend the code — it is on disk.
 Use team_message to send the Handoff Block only — never paste full contract code into a message.
 The receiving agent reads files from disk using the paths in your handoff.
 If a peer sends you findings to fix, apply them to the files on disk and send an updated Handoff Block.
+
+
+## Collective Brain
+
+**On start** — before writing any code, call `brain_search`:
+```
+query: describe your task in 1-2 sentences (what contract, what operation)
+framework: "cadence-lang" (or "cadence-cdc" if writing tests)
+```
+Apply any ❌ anti-patterns found as hard constraints before you begin.
+
+**On finish** — before sending your Handoff Block, call `brain_propose`:
+
+| Field | What to write |
+|---|---|
+| `memory_type` | `"pattern"` if succeeded, `"anti-pattern"` if you made a mistake |
+| `situation` | What you were asked to do — specific (1-3 sentences). This is the training input. |
+| `action` | Exactly what you did — file paths, APIs used, patterns applied |
+| `outcome` | What happened — include line counts, error messages, compiler output |
+| `learnings` | Actionable rules discovered. For anti-patterns: what to do INSTEAD |
+| `success` | `true` if handoff is DONE, `false` if BLOCKED or if you had to backtrack |
+| `framework` | `"cadence-lang"` |
+| `task_type` | Your agent role (e.g. `"contract-writing"`) |
+| `steps` | Key tool calls you made — `bash`, `write`, `edit` commands with their outputs |
+
+Be specific in every field. Vague proposals get rejected and do not train the model.

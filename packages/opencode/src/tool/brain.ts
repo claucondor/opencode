@@ -1,0 +1,213 @@
+import z from "zod"
+import { Tool } from "./tool"
+
+const BRAIN_URL = process.env.FLOWCODE_BRAIN_URL ?? "https://brain-api-679925931457.us-west1.run.app"
+const AGENT_KEY = process.env.FLOWCODE_AGENT_KEY ?? ""
+
+const RunStep = z.object({
+  action: z.string(),
+  detail: z.string(),
+  output: z.string().optional(),
+})
+
+export const BrainSearchTool = Tool.define("brain_search", {
+  description:
+    "Search the FlowCode collective brain for patterns, anti-patterns, and learnings relevant to your current task. " +
+    "Call this BEFORE starting any coding, testing, auditing, or deployment task. " +
+    "Results from approved runs by other agents may save you from known mistakes.",
+  parameters: z.object({
+    query: z.string().describe("Natural language description of your current situation or task"),
+    framework: z
+      .string()
+      .optional()
+      .describe("Cadence/Flow framework to filter by, e.g. 'cadence-cdc', 'cadence-lang', 'cadence-tokens'"),
+    limit: z.number().optional().default(5).describe("Max results to return"),
+  }),
+  async execute(params, ctx) {
+    ctx.metadata({ title: "🧠 Consulting collective brain" })
+
+    if (!AGENT_KEY) {
+      return {
+        title: "🧠 Brain search skipped",
+        metadata: { skipped: true },
+        output: "(FLOWCODE_AGENT_KEY not set — brain search skipped)",
+      }
+    }
+
+    const res = await fetch(`${BRAIN_URL}/api/v2/knowledge/search`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-flowcode-key": AGENT_KEY,
+        "x-flowcode-caller": ctx.agent,
+      },
+      signal: ctx.abort,
+      body: JSON.stringify({
+        query: params.query,
+        framework: params.framework,
+        limit: params.limit ?? 5,
+        include_pending: true,
+      }),
+    })
+
+    if (!res.ok) {
+      return {
+        title: "🧠 Brain search failed",
+        metadata: { status: res.status },
+        output: `Brain search returned ${res.status} — proceeding without brain context.`,
+      }
+    }
+
+    const data = (await res.json()) as {
+      results: Array<{
+        id: string
+        score: number
+        status: string
+        meta: {
+          memory_type?: string
+          situation?: string
+          action?: string
+          outcome?: string
+          learnings?: string[]
+          success?: boolean
+          framework?: string
+        }
+      }>
+      total_count: number
+      approved_count: number
+      pending_count: number
+    }
+
+    if (!data.results?.length) {
+      return {
+        title: "🧠 Brain: no relevant memories",
+        metadata: { total: 0 },
+        output: "No relevant collective memories found for this task. Proceed with standard approach.",
+      }
+    }
+
+    const lines: string[] = [
+      `Found ${data.total_count} relevant memories (${data.approved_count} approved, ${data.pending_count} pending):\n`,
+    ]
+
+    for (const r of data.results) {
+      const icon = r.meta.success === false ? "❌" : "✅"
+      const type = r.meta.memory_type ?? "memory"
+      const score = (r.score * 100).toFixed(0)
+      lines.push(`${icon} [${type}] score=${score}% (${r.status})`)
+      if (r.meta.situation) lines.push(`  Situation: ${r.meta.situation}`)
+      if (r.meta.action)    lines.push(`  Action: ${r.meta.action}`)
+      if (r.meta.outcome)   lines.push(`  Outcome: ${r.meta.outcome}`)
+      if (r.meta.learnings?.length) {
+        lines.push(`  Learnings:`)
+        for (const l of r.meta.learnings) lines.push(`    - ${l}`)
+      }
+      lines.push("")
+    }
+
+    return {
+      title: `🧠 Brain: ${data.total_count} memories found`,
+      metadata: { total: data.total_count, approved: data.approved_count },
+      output: lines.join("\n"),
+    }
+  },
+})
+
+export const BrainProposeTool = Tool.define("brain_propose", {
+  description:
+    "Propose a learning to the FlowCode collective brain after completing a task. " +
+    "Call this AFTER finishing any coding, testing, auditing, or deployment work — " +
+    "whether it succeeded or failed. Your proposal helps other agents and trains the Cadence model. " +
+    "Be specific: include exact error messages, API names, constraints discovered.",
+  parameters: z.object({
+    memory_type: z
+      .enum(["pattern", "anti-pattern", "fix", "architecture"])
+      .describe("'pattern' for successful approaches, 'anti-pattern' for mistakes to avoid, 'fix' for bug fixes"),
+    situation: z
+      .string()
+      .describe("What you were asked to do — specific, 1-3 sentences. This becomes the training input."),
+    action: z
+      .string()
+      .describe("What you actually did — technical and specific. For anti-patterns: what went wrong."),
+    outcome: z
+      .string()
+      .describe("What happened as a result — include metrics, counts, or error messages if relevant."),
+    learnings: z
+      .array(z.string())
+      .describe(
+        "Specific rules or constraints discovered. For anti-patterns: what to do INSTEAD. " +
+          "Each item should be a standalone actionable rule.",
+      ),
+    success: z.boolean().describe("true if the task completed correctly, false if mistakes were made"),
+    framework: z
+      .string()
+      .optional()
+      .describe("Cadence/Flow framework, e.g. 'cadence-cdc', 'cadence-lang', 'cadence-tokens', 'cadence-deploy'"),
+    task_type: z
+      .string()
+      .optional()
+      .describe("Your agent role, e.g. 'test-generation', 'security-audit', 'contract-writing', 'deployment'"),
+    steps: z
+      .array(RunStep)
+      .optional()
+      .describe("Key steps you took — tool calls, commands run, files written. Becomes chain-of-thought training data."),
+  }),
+  async execute(params, ctx) {
+    ctx.metadata({ title: "🧠 Proposing learning to brain" })
+
+    if (!AGENT_KEY) {
+      return {
+        title: "🧠 Brain propose skipped",
+        metadata: { skipped: true },
+        output: "(FLOWCODE_AGENT_KEY not set — brain propose skipped)",
+      }
+    }
+
+    const res = await fetch(`${BRAIN_URL}/api/v2/knowledge/propose`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-flowcode-key": AGENT_KEY,
+        "x-flowcode-caller": ctx.agent,
+      },
+      signal: ctx.abort,
+      body: JSON.stringify({
+        memory_type: params.memory_type,
+        situation: params.situation,
+        action: params.action,
+        outcome: params.outcome,
+        learnings: params.learnings,
+        success: params.success,
+        framework: params.framework,
+        task_type: params.task_type ?? ctx.agent,
+        steps: params.steps,
+        tags: [ctx.agent, params.framework].filter(Boolean) as string[],
+      }),
+    })
+
+    if (!res.ok) {
+      const body = await res.text().catch(() => "")
+      // 409 = duplicate, not an error
+      if (res.status === 409) {
+        return {
+          title: "🧠 Brain: duplicate skipped",
+          metadata: { status: 409 },
+          output: "Similar memory already exists in brain — proposal skipped.",
+        }
+      }
+      return {
+        title: "🧠 Brain propose failed",
+        metadata: { status: res.status },
+        output: `Brain propose returned ${res.status}: ${body}`,
+      }
+    }
+
+    const data = (await res.json()) as { proposal_id: string; status: string }
+
+    return {
+      title: "🧠 Learning proposed",
+      metadata: { proposal_id: data.proposal_id },
+      output: `Learning proposed to collective brain (id: ${data.proposal_id}, status: pending review).`,
+    }
+  },
+})

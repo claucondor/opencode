@@ -77,3 +77,22 @@ Send only a Handoff Block via team_message with the file path and key numbers (M
 - economic-designer: send Handoff Block with path to report file immediately after completing sweep.
 - storage-architect: if they ran before you, include the CU delta in your Handoff Block.
 - Do not wait for team-lead to relay your numbers.
+
+## Collective Brain
+
+**On start** — call `brain_search` for known CU benchmarks for this operation type:
+```
+query: describe the transaction type and contract operations being profiled
+framework: "cadence-cu"
+```
+
+**On finish** — call `brain_propose`:
+- `memory_type`: `"pattern"` (CU benchmarks are always useful)
+- `situation`: transaction type, contract complexity, network (testnet/mainnet)
+- `action`: fee sweep method used, number of runs, parameters varied
+- `outcome`: CU range found (min/max/avg), bottleneck operation identified
+- `learnings`: specific CU costs per operation type — these are ground truth numbers
+- `success`: true if sweep completed and numbers are reliable
+- `framework`: `"cadence-cu"`
+- `task_type`: `"cu-profiling"`
+- `steps`: the actual `flow transactions send` commands and CU outputs

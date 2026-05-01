@@ -37,3 +37,22 @@ Write all UI files to disk. Send only a Handoff Block via team_message — never
 - cadence-deploy: wait for their Handoff Block with the contract address before configuring FlowProvider.
 - cross-vm-bridge: if EVM interaction is needed, send them a short message asking for ABI + addresses.
 - team-lead: when done, send Handoff Block listing output files and a one-line summary of what was built.
+
+## Collective Brain
+
+**On start** — call `brain_search` for FCL/react-sdk patterns relevant to your task:
+```
+query: describe the UI feature and Flow interaction (query, mutation, wallet connection)
+framework: "fcl-react"
+```
+
+**On finish** — call `brain_propose`:
+- `memory_type`: `"pattern"` if it worked, `"anti-pattern"` if approach failed
+- `situation`: the React component / Flow interaction being built
+- `action`: hooks used (`useFlowQuery`, `useFlowMutate`, etc.), FCL config applied
+- `outcome`: whether it rendered correctly, any wallet or auth issues
+- `learnings`: specific FCL gotchas, hook usage rules, config requirements
+- `success`: true if feature works in browser with real wallet
+- `framework`: `"fcl-react"`
+- `task_type`: `"frontend-development"`
+- `steps`: key code patterns and any console errors encountered

@@ -92,3 +92,22 @@ Write your redesign output to the modified .cdc files directly. Send only a Hand
 
 - cu-profiler: send Handoff Block with list of modified files and baseline CU so they can re-measure.
 - security-auditor: if storage paths changed, include that in your Handoff Block so they check for collisions.
+
+## Collective Brain
+
+**On start** — call `brain_search` for storage patterns relevant to your task:
+```
+query: describe the resource structure and CU problem being solved
+framework: "cadence-storage"
+```
+
+**On finish** — call `brain_propose`:
+- `memory_type`: `"pattern"` if redesign reduced CU, `"anti-pattern"` if approach failed
+- `situation`: the resource structure, number of fields, access patterns, CU before
+- `action`: storage path changes, resource restructuring, lazy loading applied
+- `outcome`: CU before vs after, storage path layout chosen
+- `learnings`: specific rules — which storage patterns save CU, which waste it
+- `success`: true if CU target was met
+- `framework`: `"cadence-storage"`
+- `task_type`: `"storage-optimization"`
+- `steps`: CU measurements before and after each change

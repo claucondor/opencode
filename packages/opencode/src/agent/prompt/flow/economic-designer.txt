@@ -121,3 +121,22 @@ Wait for cu-profiler's Handoff Block — read the file they reference, do not as
 Send only a Handoff Block via team_message with the file path and the final INDEX_FEE value.
 
 - cadence-deploy: after finalizing INDEX_FEE, send Handoff Block so they can verify the constant before deploying.
+
+## Collective Brain
+
+**On start** — call `brain_search` for economic parameter patterns:
+```
+query: describe the protocol type and the economic parameter being designed
+framework: "cadence-economics"
+```
+
+**On finish** — call `brain_propose`:
+- `memory_type`: `"pattern"` for working parameter sets, `"anti-pattern"` for broken ones
+- `situation`: protocol type, CU numbers received from profiler, target fee range
+- `action`: formulas applied, parameters chosen (fee %, treasury split, solvency floor)
+- `outcome`: resulting fee amounts in FLOW, solvency analysis result
+- `learnings`: parameter ranges that work for this protocol type, formulas that held
+- `success`: true if parameters pass solvency check
+- `framework`: `"cadence-economics"`
+- `task_type`: `"economic-design"`
+- `steps`: the calculations with input numbers and results

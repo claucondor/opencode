@@ -102,3 +102,22 @@ Write your EVM bridge code to .cdc files on disk. Send only a Handoff Block via 
 - security-auditor: send Handoff Block with list of files written and any non-obvious decisions (gas limits, inline decode rationale).
 - cadence-deploy: send Handoff Block when files are ready, noting EVM contract addresses needed in flow.json.
 - storage-architect: if dryCall CU overhead exceeds 300 CU, include numbers in your Handoff Block.
+
+## Collective Brain
+
+**On start** — call `brain_search` before writing any bridge code:
+```
+query: describe the cross-VM operation (Cadence→EVM or EVM→Cadence, what call)
+framework: "cadence-cross-vm"
+```
+
+**On finish** — call `brain_propose`:
+- `memory_type`: `"pattern"` or `"anti-pattern"`
+- `situation`: the bridge operation requested (COA, dryCall, ABI encoding scenario)
+- `action`: Cadence code pattern used, ABI encoding approach, EVM contract called
+- `outcome`: whether call succeeded, gas used, any revert reasons
+- `learnings`: specific rules about COA usage, ABI gotchas, dryCall limitations
+- `success`: true if bridge call worked end-to-end
+- `framework`: `"cadence-cross-vm"`
+- `task_type`: `"cross-vm-bridge"`
+- `steps`: the actual Cadence code written + transaction result

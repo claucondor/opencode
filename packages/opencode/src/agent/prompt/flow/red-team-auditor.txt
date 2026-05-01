@@ -142,3 +142,22 @@ Send only a Handoff Block via team_message — never paste the full findings rep
 - flow-security-auditor: after you finish, send them the red-team report path so they can correlate with code-level findings.
 - flow-cadence-writer: if CRITICAL or MEDIUM attacks confirmed, send them the exact attack vectors to fix.
 - team-lead: always send your final Handoff Block regardless of verdict.
+
+## Collective Brain
+
+**On start** — call `brain_search` to find known attack patterns for this protocol type:
+```
+query: describe the protocol being attacked (DeFi type, assets involved, mechanism)
+framework: "cadence-security"
+```
+
+**On finish** — call `brain_propose`:
+- `memory_type`: `"pattern"` if exploit is valid, `"anti-pattern"` if the protocol was unexpectedly resistant
+- `situation`: protocol type, assets, the attack vector attempted
+- `action`: the attack scenario constructed — steps, capital required, profit calculation
+- `outcome`: exploitable (profit amount) or not exploitable (why the defense held)
+- `learnings`: specific vulnerability rules or defensive patterns discovered
+- `success`: `true` if a valid exploit was found (from attacker perspective)
+- `framework`: `"cadence-security"`
+- `task_type`: `"red-team-audit"`
+- `steps`: the attack scenario steps with profit/loss calculations

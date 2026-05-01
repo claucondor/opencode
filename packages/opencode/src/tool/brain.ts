@@ -13,17 +13,28 @@ const RunStep = z.object({
 // Fixed enum — agents cannot invent new frameworks.
 // Each value maps to a specific agent role and filters the training dataset.
 const Framework = z.enum([
-  "cadence-lang",       // cadence-writer: general contract patterns
-  "cadence-cdc",        // test-architect: CDC test framework
-  "cadence-tokens",     // cadence-writer: FT/NFT token contracts
-  "cadence-security",   // security-auditor + red-team-auditor
-  "cadence-deploy",     // cadence-deploy: deployment patterns
-  "cadence-cross-vm",   // cross-vm-bridge: Cadence ↔ EVM
-  "cadence-storage",    // storage-architect: resource layout + CU
-  "cadence-economics",  // economic-designer: fee params, solvency
-  "cadence-cu",         // cu-profiler: CU benchmarks
-  "fcl-react",          // frontend-dev: FCL + react-sdk
-  "flow-orchestration", // orchestrator: team topology patterns
+  // Cadence language & contract patterns
+  "cadence-lang",       // general contracts, syntax, resources, entitlements, capabilities
+  "cadence-tokens",     // FT/NFT standards, MetadataViews, royalties, vault patterns
+  "cadence-security",   // security audits, access control flaws, red-team exploits
+  "cadence-storage",    // resource layout, storage paths, CU-efficient design
+  "cadence-cross-vm",   // Cadence ↔ EVM boundary: COA, ABI encoding, dryCall
+  // Testing
+  "cadence-cdc",        // CDC test file format: Test.createAccount, Test.deployContract, test lifecycle
+  "cadence-testing",    // broader testing patterns: assertions, emulation, coverage, Go/overflow tests
+  // Deployment & tooling
+  "cadence-deploy",     // flow project deploy, deployment order, account setup
+  "flow-cli",           // flow CLI patterns: account management, key rotation, scripts, transactions
+  "flow-evm",           // Flow EVM tooling: Hardhat, Foundry, Solidity on Flow, COA from EVM side
+  // Frontend
+  "fcl-react",          // @onflow/react-sdk, FCL hooks, wallet connection, event subscriptions
+  // Protocol design
+  "cadence-economics",  // fee parameters, treasury design, solvency analysis (agent-level)
+  "cadence-cu",         // CU benchmarks: real gas costs per operation type
+  "flow-defi",          // DeFi protocol design: AMMs, lending, liquidation, flash loans
+  "flow-tokenomics",    // token economics: TGE, veToken, vesting, supply schedules, governance
+  // Orchestration
+  "flow-orchestration", // team topology patterns: agent combinations, sequencing, coordination
 ])
 
 export const BrainSearchTool = Tool.define("brain_search", {
@@ -34,9 +45,9 @@ export const BrainSearchTool = Tool.define("brain_search", {
   parameters: z.object({
     query: z.string().describe("Natural language description of your current situation or task"),
     framework: Framework.optional().describe(
-      "Filter by agent role — pick the closest: cadence-lang, cadence-cdc, cadence-tokens, " +
-      "cadence-security, cadence-deploy, cadence-cross-vm, cadence-storage, cadence-economics, " +
-      "cadence-cu, fcl-react, flow-orchestration.",
+      "Pick the closest to your task: cadence-lang, cadence-tokens, cadence-security, cadence-storage, " +
+      "cadence-cross-vm, cadence-cdc, cadence-testing, cadence-deploy, flow-cli, flow-evm, " +
+      "fcl-react, cadence-economics, cadence-cu, flow-defi, flow-tokenomics, flow-orchestration.",
     ),
     limit: z.number().optional().default(5).describe("Max results to return"),
   }),

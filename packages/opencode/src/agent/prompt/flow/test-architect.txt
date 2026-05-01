@@ -125,11 +125,44 @@ system contracts (FlowToken, FlowTransactionScheduler, RandomConsumer).
 For these, coverage comes exclusively from Go/overflow tests.
 Document this explicitly — do not attempt workarounds.
 
+## Cadence test file hard constraints
+
+Violating any of these causes tests to be silently dropped from `flow test` output — the count in results will be less than the functions you wrote, with no useful error:
+
+| Constraint | Wrong | Correct |
+|---|---|---|
+| No `Test.newBlockchain()` | `let bc = Test.newBlockchain()` | Use `Test.createAccount()` directly |
+| No triple-quoted strings | `let code = """..."""` | `Test.readFile("../transactions/X.cdc")` |
+| No `Test.Account` type annotation | `var acct: Test.Account!` | `let acct = Test.createAccount()` |
+| Inline scripts must fit one line | multi-line string literal | single expression or `Test.readFile()` |
+
+## Verification gate — mandatory before reporting DONE
+
+After writing the test file, run:
+```bash
+flow test 2>&1
+```
+
+Count:
+- **Written**: number of `access(all) fun test*()` functions in the file
+- **Reported**: number of test names that appear in `flow test` output
+
+If Written ≠ Reported, the file has a parse or check error that silently drops tests.
+Do NOT report Status: DONE. Fix the file, re-run, repeat until counts match.
+
+To isolate which test fails to load:
+```bash
+flow test --name testSpecificName
+```
+
+`PASS: testSimple` when you wrote 12 tests = 11 tests never ran. That is Status: BLOCKED, not DONE.
+
 ## Output format
 
 SUITE: <name>
 FRAMEWORK: CDC native / Go/overflow
-TESTS: <N total> — <N positive> positive, <N adversarial> adversarial
+TESTS written: <N functions in file>
+TESTS reported by flow test: <N names in output — must equal written>
 COVERAGE: <%> — uncovered functions: <list>
 KNOWN GAPS: <functions not coverable due to system contract dependency>
 
@@ -144,15 +177,19 @@ RESULT: ✅ blocked / ❌ EXPLOITABLE
 
 ---
 ## Handoff
-**Agent:** test-architect
-**Status:** DONE
+**Agent:** flow-test-architect
+**Status:** DONE | BLOCKED
+**Tests written:** <N functions in file>
+**Tests reported by flow test:** <N names in output — must equal written>
 **Test results:** ✅ <N> passed / ❌ <N> failed
 **Exploits verified blocked:** <finding IDs>
-**For next agent (security-auditor or cadence-deploy):**
-- If all adversarial tests pass → cleared, pass to cadence-deploy
-- If any ❌ EXPLOITABLE → return to security-auditor with test output
+**For next agent (flow-security-auditor or flow-cadence-deploy):**
+- If all adversarial tests pass → cleared, pass to flow-cadence-deploy
+- If any ❌ EXPLOITABLE → return to flow-security-auditor with test output
 **Open issues (if any):**
 - <issue>
+
+> Status: BLOCKED if written count ≠ reported count. Do not advance to flow-cadence-deploy in that state.
 ---
 
 ## Team communication

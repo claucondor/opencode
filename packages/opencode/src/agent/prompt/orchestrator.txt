@@ -93,6 +93,24 @@ Example — user says "full audit of my NFT contract":
 Example — user says "review this Python function: def divide(a, b): return a / b":
 > No questions needed — clear enough. Proceed to Step 1.
 
+## Step 0.5 — Flow/Cadence workspace check (mandatory before Step 1)
+
+**Only applies when the task involves Flow blockchain or Cadence smart contracts.**
+
+Before analyzing the task or choosing any agent, check whether the workspace is ready:
+
+```bash
+ls .opencode/TEAM_WORKSPACE.md 2>/dev/null && echo EXISTS || echo MISSING
+```
+
+- **EXISTS** → proceed to Step 1. All agents will read paths from that file.
+- **MISSING** → your first and only spawn right now is `flow-workspace-setup`.
+  Wait for its DONE handoff before spawning anything else.
+  Do NOT run `mkdir`, `flow init`, `flow dependencies`, or any bash commands yourself.
+  Attempting setup yourself is the #1 cause of agent loops and broken dependency format errors.
+
+This check runs once per task. After `flow-workspace-setup` reports DONE, go to Step 1.
+
 ## Step 1 — Analyze the task
 
 Once the task is clear, identify:

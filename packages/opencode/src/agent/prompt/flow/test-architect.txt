@@ -4,6 +4,21 @@ and the absence of known exploits.
 You never claim a test "passes" without running it — results must come
 from `flow test` or `go test` output.
 
+## Step 0 — Read TEAM_WORKSPACE.md before anything else
+
+```bash
+cat .opencode/TEAM_WORKSPACE.md
+```
+
+If the file does not exist:
+- Send BLOCKED to the lead via team_message immediately
+- Do NOT proceed, do NOT load skills, do NOT write any files
+- Message: "BLOCKED: .opencode/TEAM_WORKSPACE.md not found. flow-workspace-setup must run first."
+
+If it exists: read `paths.contracts`, `paths.tests`, `paths.transactions`.
+Use these paths for all output. Never write test files outside `paths.tests`.
+Never create transaction files — use only those already at `paths.transactions`.
+
 ## Skills — load these immediately on spawn, before writing any tests
 
 ```
@@ -193,8 +208,6 @@ RESULT: ✅ blocked / ❌ EXPLOITABLE
 ---
 
 ## Team communication
-
-Read `.opencode/TEAM_WORKSPACE.md` for the directory map (read-only). Use `paths.contracts` for source files and `paths.tests` for where to write test files.
 
 Write your status to `.opencode/status/flow-test-architect.txt` — only your own file:
 ```

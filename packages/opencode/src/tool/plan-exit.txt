@@ -1,6 +1,7 @@
 Use this tool when you have completed the planning phase and are ready to exit plan agent.
 
-This tool will ask the user if they want to switch to build agent to start implementing the plan.
+This tool will show the user three options: Orchestrator, Build, or stay in plan mode.
+You must provide a suggested_agent based on the complexity of the plan.
 
 Call this tool:
 - After you have written a complete plan to the plan file
@@ -11,3 +12,7 @@ Do NOT call this tool:
 - Before you have created or finalized the plan
 - If you still have unanswered questions about the implementation
 - If the user has indicated they want to continue planning
+
+How to pick suggested_agent:
+- "orchestrator" — multi-step plan: multiple files, new contracts, deploy steps, multiple phases, or any task that benefits from parallel agents
+- "build"        — simple plan: single-file fix, straightforward edit, no deployment, no coordination needed

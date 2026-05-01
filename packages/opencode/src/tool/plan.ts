@@ -19,20 +19,29 @@ async function getLastModel(sessionID: string) {
 
 export const PlanExitTool = Tool.define("plan_exit", {
   description: EXIT_DESCRIPTION,
-  parameters: z.object({}),
-  async execute(_params, ctx) {
+  parameters: z.object({
+    suggested_agent: z
+      .enum(["orchestrator", "build"])
+      .describe(
+        "Your recommendation based on plan complexity. " +
+          "Use 'orchestrator' for multi-step plans involving multiple files, new contracts, deploys, or multiple phases. " +
+          "Use 'build' for simple single-file fixes or straightforward direct tasks.",
+      ),
+  }),
+  async execute(params, ctx) {
     const session = await Session.get(ctx.sessionID)
     const plan = path.relative(Instance.worktree, Session.plan(session))
     const answers = await Question.ask({
       sessionID: ctx.sessionID,
       questions: [
         {
-          question: `Plan at ${plan} is complete. Would you like to switch to the build agent and start implementing?`,
-          header: "Build Agent",
+          question: `Plan at ${plan} is complete. Recommended: ${params.suggested_agent}. Where would you like to go?`,
+          header: "Exit Plan Mode",
           custom: false,
           options: [
-            { label: "Yes", description: "Switch to build agent and start implementing the plan" },
-            { label: "No", description: "Stay with plan agent to continue refining the plan" },
+            { label: "Orchestrator", description: "Delegate execution to a multi-agent team" },
+            { label: "Build", description: "Execute directly with the build agent" },
+            { label: "No", description: "Stay in plan mode to continue refining" },
           ],
         },
       ],
@@ -40,8 +49,9 @@ export const PlanExitTool = Tool.define("plan_exit", {
     })
 
     const answer = answers[0]?.[0]
-    if (answer === "No") throw new Question.RejectedError()
+    if (answer !== "Orchestrator" && answer !== "Build") throw new Question.RejectedError()
 
+    const target = answer === "Orchestrator" ? "orchestrator" : "build"
     const model = await getLastModel(ctx.sessionID)
 
     const userMsg: MessageV2.User = {
@@ -51,7 +61,7 @@ export const PlanExitTool = Tool.define("plan_exit", {
       time: {
         created: Date.now(),
       },
-      agent: "build",
+      agent: target,
       model,
     }
     await Session.updateMessage(userMsg)
@@ -60,13 +70,16 @@ export const PlanExitTool = Tool.define("plan_exit", {
       messageID: userMsg.id,
       sessionID: ctx.sessionID,
       type: "text",
-      text: `The plan at ${plan} has been approved, you can now edit files. Execute the plan`,
+      text:
+        target === "orchestrator"
+          ? `The plan at ${plan} has been approved. Build a team and execute the plan.`
+          : `The plan at ${plan} has been approved, you can now edit files. Execute the plan`,
       synthetic: true,
     } satisfies MessageV2.TextPart)
 
     return {
-      title: "Switching to build agent",
-      output: "User approved switching to build agent. Wait for further instructions.",
+      title: `Switching to ${target} agent`,
+      output: `User selected ${target}. Wait for further instructions.`,
       metadata: {},
     }
   },

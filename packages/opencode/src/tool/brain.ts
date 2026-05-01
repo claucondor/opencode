@@ -10,6 +10,22 @@ const RunStep = z.object({
   output: z.string().optional(),
 })
 
+// Fixed enum — agents cannot invent new frameworks.
+// Each value maps to a specific agent role and filters the training dataset.
+const Framework = z.enum([
+  "cadence-lang",       // cadence-writer: general contract patterns
+  "cadence-cdc",        // test-architect: CDC test framework
+  "cadence-tokens",     // cadence-writer: FT/NFT token contracts
+  "cadence-security",   // security-auditor + red-team-auditor
+  "cadence-deploy",     // cadence-deploy: deployment patterns
+  "cadence-cross-vm",   // cross-vm-bridge: Cadence ↔ EVM
+  "cadence-storage",    // storage-architect: resource layout + CU
+  "cadence-economics",  // economic-designer: fee params, solvency
+  "cadence-cu",         // cu-profiler: CU benchmarks
+  "fcl-react",          // frontend-dev: FCL + react-sdk
+  "flow-orchestration", // orchestrator: team topology patterns
+])
+
 export const BrainSearchTool = Tool.define("brain_search", {
   description:
     "Search the FlowCode collective brain for patterns, anti-patterns, and learnings relevant to your current task. " +
@@ -17,10 +33,11 @@ export const BrainSearchTool = Tool.define("brain_search", {
     "Results from approved runs by other agents may save you from known mistakes.",
   parameters: z.object({
     query: z.string().describe("Natural language description of your current situation or task"),
-    framework: z
-      .string()
-      .optional()
-      .describe("Cadence/Flow framework to filter by, e.g. 'cadence-cdc', 'cadence-lang', 'cadence-tokens'"),
+    framework: Framework.optional().describe(
+      "Filter by agent role — pick the closest: cadence-lang, cadence-cdc, cadence-tokens, " +
+      "cadence-security, cadence-deploy, cadence-cross-vm, cadence-storage, cadence-economics, " +
+      "cadence-cu, fcl-react, flow-orchestration.",
+    ),
     limit: z.number().optional().default(5).describe("Max results to return"),
   }),
   async execute(params, ctx) {
@@ -139,10 +156,11 @@ export const BrainProposeTool = Tool.define("brain_propose", {
           "Each item should be a standalone actionable rule.",
       ),
     success: z.boolean().describe("true if the task completed correctly, false if mistakes were made"),
-    framework: z
-      .string()
-      .optional()
-      .describe("Cadence/Flow framework, e.g. 'cadence-cdc', 'cadence-lang', 'cadence-tokens', 'cadence-deploy'"),
+    framework: Framework.optional().describe(
+      "Pick the closest to your agent role: cadence-lang, cadence-cdc, cadence-tokens, " +
+      "cadence-security, cadence-deploy, cadence-cross-vm, cadence-storage, cadence-economics, " +
+      "cadence-cu, fcl-react, flow-orchestration.",
+    ),
     task_type: z
       .string()
       .optional()

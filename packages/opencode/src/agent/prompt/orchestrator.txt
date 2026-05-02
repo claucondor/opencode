@@ -429,6 +429,22 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
+## PLAN.md sync watchdog
+
+Stories say "done" via the responsible agent. PLAN.md says `[x]` only
+when YOU call `update_plan`. These can drift. After every team_wait
+return:
+
+1. Run: `grep -c "Status: done" .opencode/plans/stories/*.md`
+2. Run: `grep -c "^- \[x\]" .opencode/plans/PLAN.md`
+3. If story-done count > PLAN.md `[x]` count by 2 or more:
+   - For each story marked done that lacks `[x]` in PLAN.md, run
+     `update_plan(<task_id>, "done")` (the verification gate runs;
+     if it fails, that surfaces real issues)
+
+This prevents the run from finishing with a 0/N PLAN.md while stories
+say everything is done.
+
 ## Blocked task lifecycle
 
 When a task is marked `Status: blocked` in its story:

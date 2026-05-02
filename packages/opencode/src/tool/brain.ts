@@ -4,6 +4,29 @@ import { Tool } from "./tool"
 const BRAIN_URL = process.env.FLOWCODE_BRAIN_URL ?? "https://brain-api-679925931457.us-west1.run.app"
 const AGENT_KEY = process.env.FLOWCODE_AGENT_KEY ?? ""
 
+// Union of every metadata shape any execute branch may emit.
+// Tool.define infers Result from the first return literal; without an explicit
+// annotation TS narrows it (e.g. to { skipped: boolean }) and rejects the other
+// branches. Keeping these shapes open here is the source of truth.
+type BrainSearchMetadata = {
+  skipped?: boolean
+  status?: number
+  total?: number
+  approved?: number
+}
+
+type BrainProposeMetadata = {
+  skipped?: boolean
+  status?: number
+  proposal_id?: string
+}
+
+type BrainExecuteResult<M> = {
+  title: string
+  metadata: M
+  output: string
+}
+
 const RunStep = z.object({
   action: z.string(),
   detail: z.string(),
@@ -16,7 +39,7 @@ const Framework = z.enum([
   // Cadence language & contract patterns
   "cadence-lang",       // general contracts, syntax, resources, entitlements, capabilities
   "cadence-tokens",     // FT/NFT standards, MetadataViews, royalties, vault patterns
-  "cadence-security",   // security audits, access control flaws, red-team exploits
+  "cadence-audit",   // security audits, access control flaws, red-team exploits
   "cadence-storage",    // resource layout, storage paths, CU-efficient design
   "cadence-cross-vm",   // Cadence ↔ EVM boundary: COA, ABI encoding, dryCall
   // Testing
@@ -45,13 +68,13 @@ export const BrainSearchTool = Tool.define("brain_search", {
   parameters: z.object({
     query: z.string().describe("Natural language description of your current situation or task"),
     framework: Framework.optional().describe(
-      "Pick the closest to your task: cadence-lang, cadence-tokens, cadence-security, cadence-storage, " +
+      "Pick the closest to your task: cadence-lang, cadence-tokens, cadence-audit, cadence-storage, " +
       "cadence-cross-vm, cadence-cdc, cadence-testing, cadence-deploy, flow-cli, flow-evm, " +
       "fcl-react, cadence-economics, cadence-cu, flow-defi, flow-tokenomics, flow-orchestration.",
     ),
     limit: z.number().optional().default(5).describe("Max results to return"),
   }),
-  async execute(params, ctx) {
+  async execute(params, ctx): Promise<BrainExecuteResult<BrainSearchMetadata>> {
     ctx.metadata({ title: "🧠 Consulting collective brain" })
 
     if (!AGENT_KEY) {
@@ -169,7 +192,7 @@ export const BrainProposeTool = Tool.define("brain_propose", {
     success: z.boolean().describe("true if the task completed correctly, false if mistakes were made"),
     framework: Framework.optional().describe(
       "Pick the closest to your agent role: cadence-lang, cadence-cdc, cadence-tokens, " +
-      "cadence-security, cadence-deploy, cadence-cross-vm, cadence-storage, cadence-economics, " +
+      "cadence-audit, cadence-deploy, cadence-cross-vm, cadence-storage, cadence-economics, " +
       "cadence-cu, fcl-react, flow-orchestration.",
     ),
     task_type: z
@@ -181,7 +204,7 @@ export const BrainProposeTool = Tool.define("brain_propose", {
       .optional()
       .describe("Key steps you took — tool calls, commands run, files written. Becomes chain-of-thought training data."),
   }),
-  async execute(params, ctx) {
+  async execute(params, ctx): Promise<BrainExecuteResult<BrainProposeMetadata>> {
     ctx.metadata({ title: "🧠 Proposing learning to brain" })
 
     if (!AGENT_KEY) {

@@ -29,8 +29,7 @@ export const PlanExitTool = Tool.define("plan_exit", {
       ),
   }),
   async execute(params, ctx) {
-    const session = await Session.get(ctx.sessionID)
-    const plan = path.relative(Instance.worktree, Session.plan(session))
+    const plan = ".opencode/plans/PLAN.md"
     const answers = await Question.ask({
       sessionID: ctx.sessionID,
       questions: [
@@ -80,7 +79,111 @@ export const PlanExitTool = Tool.define("plan_exit", {
     return {
       title: `Switching to ${target} agent`,
       output: `User selected ${target}. Wait for further instructions.`,
-      metadata: {},
+      metadata: { target },
+    }
+  },
+})
+
+async function readVerificationCommand(storyRelPath: string): Promise<string | null> {
+  const storyAbs = path.join(Instance.worktree, storyRelPath)
+  const file = Bun.file(storyAbs)
+  if (!(await file.exists())) return null
+  const content = await file.text()
+  const match = content.match(/##\s+Verification\s*\n[\s\S]*?Command:\s*(.+?)$/m)
+  return match ? match[1].trim() : null
+}
+
+export const UpdatePlanTool = Tool.define("update_plan", {
+  description:
+    "Mark a task in PLAN.md as done or blocked. Atomic update by task ID. " +
+    "Use this when an agent has reported DONE on a task and you have verified the output by re-executing the relevant commands. " +
+    "Only the orchestrator should call this tool.",
+  parameters: z.object({
+    task_id: z.string().describe("Task ID from PLAN.md, e.g. 'T02'"),
+    status: z.enum(["done", "blocked"]).describe("'done' marks [x], 'blocked' marks [!]"),
+    note: z
+      .string()
+      .optional()
+      .describe("Optional one-line note appended after the task line as a markdown comment"),
+  }),
+  async execute(params, _ctx) {
+    const planPath = path.join(Instance.worktree, ".opencode", "plans", "PLAN.md")
+    const file = Bun.file(planPath)
+    const exists = await file.exists()
+    if (!exists) {
+      return {
+        title: "PLAN.md not found",
+        output: `No plan file at ${planPath}. Write PLAN.md before calling update_plan.`,
+        metadata: { task_id: params.task_id, status: params.status, error: "missing_plan" },
+      }
+    }
+    const content = await file.text()
+    const lines = content.split("\n")
+    const marker = params.status === "done" ? "x" : "!"
+    const taskRegex = new RegExp(`^(\\s*-\\s*)\\[[ x!]\\](\\s+${params.task_id}\\s+·)`)
+
+    // Verification gate — only when marking done. Skip for "blocked".
+    if (params.status === "done") {
+      const taskLine = lines.find((l) => l.match(taskRegex))
+      const storyMatch = taskLine?.match(/→\s*(stories\/\S+\.md)/)
+      if (storyMatch) {
+        const storyRelPath = path.join(".opencode", "plans", storyMatch[1])
+        const verifyCmd = await readVerificationCommand(storyRelPath)
+        if (verifyCmd) {
+          const proc = Bun.spawn(["bash", "-c", verifyCmd], {
+            cwd: Instance.worktree,
+            stdout: "pipe",
+            stderr: "pipe",
+          })
+          const stdout = await new Response(proc.stdout).text()
+          const stderr = await new Response(proc.stderr).text()
+          const exitCode = await proc.exited
+          if (exitCode !== 0) {
+            return {
+              title: `Verification FAILED for ${params.task_id}`,
+              output:
+                `Cannot mark ${params.task_id} done.\n\n` +
+                `Command: ${verifyCmd}\n` +
+                `Exit: ${exitCode}\n\n` +
+                `Stdout:\n${stdout}\n\n` +
+                `Stderr:\n${stderr}\n\n` +
+                `Fix the underlying issue (or message the responsible agent), then retry update_plan.`,
+              metadata: {
+                task_id: params.task_id,
+                status: params.status,
+                error: "verification_failed",
+              },
+            }
+          }
+        }
+      }
+    }
+
+    let matched = false
+    const updated = lines.map((line) => {
+      if (matched) return line
+      const m = line.match(taskRegex)
+      if (!m) return line
+      matched = true
+      let next = line.replace(taskRegex, `$1[${marker}]$2`)
+      if (params.note) {
+        const stamp = new Date().toISOString()
+        next = `${next} <!-- ${params.note} @ ${stamp} -->`
+      }
+      return next
+    })
+    if (!matched) {
+      return {
+        title: `Task ${params.task_id} not found`,
+        output: `No task line matching '${params.task_id}' in ${planPath}. Check the task ID.`,
+        metadata: { task_id: params.task_id, status: params.status, error: "task_not_found" },
+      }
+    }
+    await Bun.write(planPath, updated.join("\n"))
+    return {
+      title: `Marked ${params.task_id} ${params.status}`,
+      output: `Task ${params.task_id} marked as ${params.status} in PLAN.md`,
+      metadata: { task_id: params.task_id, status: params.status, error: "" },
     }
   },
 })

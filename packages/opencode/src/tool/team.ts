@@ -1,6 +1,6 @@
 import z from "zod"
 import { Tool } from "./tool"
-import { Team, TeamTasks, WRITE_TOOLS, type TeamTask } from "../team"
+import { Team, TeamTasks, WRITE_TOOLS, auditMemberFiles, type TeamTask } from "../team"
 import { TeamMessaging } from "../team/messaging"
 import { Inbox } from "../team/inbox"
 import { Session } from "../session"
@@ -93,6 +93,7 @@ export const TeamCreateTool = Tool.define("team_create", {
         "- Use team_spawn to add teammates",
         "- Use team_tasks to manage the shared task list",
         "- Use team_message to communicate with teammates",
+        "- Use team_read_inbox to check for messages without blocking (non-blocking inbox poll)",
         "",
         "Lifecycle:",
         "- When teammates finish, use team_shutdown to shut them down",
@@ -780,6 +781,48 @@ export const TeamWaitTool = Tool.define("team_wait", {
 })
 
 /**
+ * Non-blocking inbox check. Returns immediately with unread messages (or empty).
+ * Use this to poll for corrections or instructions during active work
+ * without committing to the 2-minute block that team_wait imposes.
+ */
+export const TeamReadInboxTool = Tool.define("team_read_inbox", {
+  description:
+    "Check your inbox for unread messages without blocking. Returns immediately — " +
+    "empty if no messages are waiting, or the list of unread messages if any arrived. " +
+    "Use this mid-task to pick up corrections or redirections from the lead before finalizing work. " +
+    "Unlike team_wait, this never blocks; call it as often as needed.",
+  parameters: z.object({}),
+  async execute(_params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+    const teamInfo = await Team.findBySession(ctx.sessionID)
+    if (!teamInfo) {
+      return { title: "Not in a team", output: "You are not part of any team.", metadata: {} }
+    }
+
+    const myName = teamInfo.role === "lead" ? "lead" : (teamInfo.memberName ?? "lead")
+    const teamName = teamInfo.team.name
+
+    const pending = await Inbox.unread(teamName, myName)
+    if (pending.length === 0) {
+      return {
+        title: "Inbox empty",
+        output: "No unread messages.",
+        metadata: { messages: [], count: 0 },
+      }
+    }
+
+    await Inbox.markRead(teamName, myName)
+
+    return {
+      title: `${pending.length} unread message(s)`,
+      output: [`${pending.length} unread message(s):`, ...pending.map((m) => `  [from ${m.from}]: ${m.text}`)].join(
+        "\n",
+      ),
+      metadata: { messages: pending, count: pending.length },
+    }
+  },
+})
+
+/**
  * Request a teammate to shut down. The teammate can approve or reject.
  */
 export const TeamShutdownTool = Tool.define("team_shutdown", {
@@ -815,6 +858,16 @@ export const TeamShutdownTool = Tool.define("team_shutdown", {
     }
 
     const reason = params.reason ?? "The lead has requested you shut down."
+
+    // Out-of-scope file warning — observability only, never blocks shutdown.
+    if (member.prompt) {
+      void auditMemberFiles({
+        teamName: teamInfo.team.name,
+        memberName: params.name,
+        agentType: member.agent,
+        prompt: member.prompt,
+      })
+    }
 
     // Transition to shutdown_requested BEFORE sending the message.
     // This ensures autoWake's .then() handler sees the correct status

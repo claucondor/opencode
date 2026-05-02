@@ -99,6 +99,61 @@ function buildOutputFilesPermissionRules(
   return rules
 }
 
+/**
+ * Audit files modified in the project worktree against a member's declared
+ * `## Output files`. Logs a warning if any modified path is outside the
+ * declaration. Pure observability — never blocks or rolls back.
+ *
+ * Uses `git status --porcelain`; if git is unavailable or the project is not
+ * a git worktree, the audit silently no-ops.
+ */
+export async function auditMemberFiles(input: {
+  teamName: string
+  memberName: string
+  agentType: string
+  prompt: string
+}): Promise<void> {
+  try {
+    const storyPath = extractStoryPath(input.prompt)
+    if (!storyPath) return
+    const declared = await parseOutputFiles(storyPath)
+    if (declared.length === 0) return
+    const declaredSet = new Set(declared.map((p) => p.replace(/^\.\//, "")))
+
+    const proc = Bun.spawn(["git", "status", "--porcelain"], {
+      cwd: Instance.worktree,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const out = await new Response(proc.stdout).text()
+    const exitCode = await proc.exited
+    if (exitCode !== 0) return
+
+    const modified: string[] = []
+    for (const rawLine of out.split("\n")) {
+      const line = rawLine.trim()
+      if (!line) continue
+      // Porcelain format: "XY <path>" or "XY <orig> -> <new>" for renames
+      const parts = line.split(/\s+/)
+      const file = parts[parts.length - 1]
+      if (file) modified.push(file)
+    }
+
+    const extras = modified.filter((f) => !declaredSet.has(f) && !declaredSet.has(`./${f}`))
+    if (extras.length === 0) return
+
+    log.warn("teammate modified files outside declared Output files", {
+      teamName: input.teamName,
+      memberName: input.memberName,
+      agentType: input.agentType,
+      declared,
+      extras,
+    })
+  } catch {
+    // intentionally ignored — audit must never disrupt shutdown
+  }
+}
+
 /** Names of agent types whose teammates must be restricted to declared Output files. */
 const OUTPUT_RESTRICTED_AGENTS = new Set([
   "flow-workspace-setup",

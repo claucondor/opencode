@@ -114,6 +114,26 @@ const OUTPUT_RESTRICTED_AGENTS = new Set([
   "flow-frontend-dev",
 ])
 
+/**
+ * Stable teammate names per Flow specialist agent type. Enforced by spawnMember
+ * so role slots can be reused across tasks instead of fragmenting into per-task
+ * names like `tx-writer`, `script-writer`, `fixer`. Non-flow agent types
+ * (general, explore, build, plan, etc.) are not restricted.
+ */
+const ALLOWED_NAMES: Record<string, string[]> = {
+  "flow-workspace-setup": ["workspace"],
+  "flow-cadence-writer": ["writer", "writer2", "writer3"],
+  "flow-test-architect": ["tester", "tester2"],
+  "flow-security-auditor": ["auditor", "auditor2"],
+  "flow-red-team-auditor": ["redteam"],
+  "flow-cadence-deploy": ["deployer"],
+  "flow-cu-profiler": ["profiler"],
+  "flow-economic-designer": ["economist"],
+  "flow-storage-architect": ["storage"],
+  "flow-cross-vm-bridge": ["bridge"],
+  "flow-frontend-dev": ["frontend"],
+}
+
 /** Storage key for a team's config */
 function configKey(name: string): string[] {
   return ["team", Instance.project.id, name]
@@ -499,6 +519,17 @@ export namespace Team {
     claimTask?: string
     planApproval: boolean
   }): Promise<{ sessionID: string; label: string }> {
+    // Stable-name validation for Flow specialist agents — non-flow agent types
+    // (general, explore, build, plan, etc.) are not restricted.
+    const allowed = ALLOWED_NAMES[input.agent.name]
+    if (allowed && !allowed.includes(input.name)) {
+      throw new Error(
+        `Invalid teammate name "${input.name}" for agent "${input.agent.name}". ` +
+          `Allowed names: ${allowed.join(", ")}. ` +
+          `Use stable role names so teammate slots can be reused across tasks.`,
+      )
+    }
+
     const { Session } = await import("../session")
     const { SessionPrompt } = await import("../session/prompt")
     const { Identifier } = await import("../id/id")

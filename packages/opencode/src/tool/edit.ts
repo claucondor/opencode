@@ -18,6 +18,43 @@ import { Instance } from "../project/instance"
 import { Snapshot } from "@/snapshot"
 import { assertExternalDirectory } from "./external-directory"
 
+const STORY_PATH_RE = /\.opencode\/plans\/(stories\/[\w.-]+\.md|PLAN\.md)$/
+
+/**
+ * Refresh `**Updated:**` to now and, if Status is `in_progress` and Started
+ * is still the placeholder/em-dash, set `**Started:**` to now.
+ * No-op for files outside `.opencode/plans/`. Errors are swallowed so a
+ * timestamp refresh never breaks the underlying edit.
+ */
+export async function maybeUpdateStoryTimestamps(filepath: string): Promise<void> {
+  try {
+    if (!STORY_PATH_RE.test(filepath)) return
+    const file = Bun.file(filepath)
+    if (!(await file.exists())) return
+    const original = await file.text()
+    const now = new Date().toISOString()
+
+    let next = original
+    let changed = false
+    if (/^\*\*Updated:\*\*\s+.+$/m.test(next)) {
+      next = next.replace(/^\*\*Updated:\*\*\s+.+$/m, `**Updated:** ${now}`)
+      changed = next !== original
+    }
+
+    const statusInProgress = /^\*\*Status:\*\*\s*in_progress/im.test(original)
+    const startedPlaceholder = /^\*\*Started:\*\*\s*(—|-|2026-05-01T00:00:00Z|)\s*$/im.test(original)
+    if (statusInProgress && startedPlaceholder) {
+      const before = next
+      next = next.replace(/^\*\*Started:\*\*\s+.*$/m, `**Started:** ${now}`)
+      if (next !== before) changed = true
+    }
+
+    if (changed) await Bun.write(filepath, next)
+  } catch {
+    // intentionally ignored — timestamp refresh must never break the edit
+  }
+}
+
 const MAX_DIAGNOSTICS_PER_FILE = 20
 
 function normalizeLineEndings(text: string): string {
@@ -62,6 +99,7 @@ export const EditTool = Tool.define("edit", {
           },
         })
         await Bun.write(filePath, params.newString)
+        await maybeUpdateStoryTimestamps(filePath)
         await Bus.publish(File.Event.Edited, {
           file: filePath,
         })
@@ -95,6 +133,7 @@ export const EditTool = Tool.define("edit", {
       })
 
       await file.write(contentNew)
+      await maybeUpdateStoryTimestamps(filePath)
       await Bus.publish(File.Event.Edited, {
         file: filePath,
       })

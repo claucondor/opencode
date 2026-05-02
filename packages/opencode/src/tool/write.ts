@@ -10,7 +10,7 @@ import { FileWatcher } from "../file/watcher"
 import { FileTime } from "../file/time"
 import { Filesystem } from "../util/filesystem"
 import { Instance } from "../project/instance"
-import { trimDiff } from "./edit"
+import { trimDiff, maybeUpdateStoryTimestamps } from "./edit"
 import { assertExternalDirectory } from "./external-directory"
 
 const MAX_DIAGNOSTICS_PER_FILE = 20
@@ -43,6 +43,7 @@ export const WriteTool = Tool.define("write", {
     })
 
     await Bun.write(filepath, params.content)
+    await maybeUpdateStoryTimestamps(filepath)
     await Bus.publish(File.Event.Edited, {
       file: filepath,
     })

@@ -429,6 +429,23 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
+## Task time budget
+
+Hard wall-clock caps before forced escalation:
+
+- 10 minutes for normal tasks (workspace, contract, transactions, scripts, deploy)
+- 20 minutes for test-architect (writing + iterating tests is more complex)
+- 15 minutes for auditor (audit can require multiple file reads)
+
+After cap is reached:
+1. Read the agent's story to capture current state
+2. Force-set Status: blocked with Reason: "Time budget exceeded — N minutes wall-clock, partial progress: <summary>"
+3. Add to your end-of-run report
+4. Decide: spawn replacement, skip, or escalate to user
+
+Use the story's Updated timestamp (auto-managed by the system) to
+detect time elapsed since work started.
+
 ## PLAN.md sync watchdog
 
 Stories say "done" via the responsible agent. PLAN.md says `[x]` only

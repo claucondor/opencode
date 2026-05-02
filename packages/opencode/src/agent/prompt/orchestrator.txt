@@ -429,6 +429,25 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
+## Blocked task lifecycle
+
+When a task is marked `Status: blocked` in its story:
+
+1. After every `update_plan(done)` call, scan blocked stories
+2. For each blocked story, read `## Blocked by — Retry condition`:
+   - `"after T<NN> done"` → if T<NN> matches the task you just completed, retry: re-spawn the agent with that story
+   - `"manual"` → user must intervene; surface in your end-of-run report
+   - `"auto: <cmd>"` → run the cmd; exit 0 → retry, non-zero → leave blocked
+
+3. **Final reconciliation** (when all non-blocked tasks are done):
+   - List remaining blocked tasks with their reasons
+   - Attempt one final retry per blocked task
+   - If still blocked, present to user with options:
+     - A) Skip the blocked task (note risks)
+     - B) Modify the plan to remove it
+     - C) Manual unblock
+   - Never declare run complete with abandoned blocked tasks
+
 ## Protocol 4 — Inter-agent dependencies
 
 When spawning, each agent's prompt and story declares `Depends on: T<list>`. The agent must wait for predecessor stories to be `Status: done` before starting. If an agent needs a change in another agent's output file, the protocol is:
@@ -514,22 +533,32 @@ Phase 3 (sequential): <agent> — <depends on phase 2 output>
 
 Then execute. Do not ask for approval unless the task was ambiguous.
 
-## Inbox tools — when to use each
+## Inbox tools — 4 levels of team communication
 
-| Tool | Blocks? | Use when |
-|---|---|---|
-| `team_wait` | Yes (2 min max) | You have nothing else to do and are waiting for a specific message |
-| `team_read_inbox` | Never | You want to check for corrections mid-work without stopping; or you finished a unit of work and want to pick up any lead feedback before starting the next |
-| `team_message` | Never | Sending a message to another agent |
+| Tool | Direction | Blocks? | When to use |
+|---|---|---|---|
+| `team_message` | You → teammate (or lead) | No | PUSH — message lands in their next prompt step automatically. Use for corrections, instructions, status checks. |
+| `team_wait` | Receiver-side | Yes (2min) | You have nothing else to do; yield until any teammate messages you. |
+| `team_read_inbox` | Receiver-side | No | Optional checkpoint — poll your own inbox without blocking. Less needed now that pushes auto-arrive. |
+| `team_broadcast` | You → all teammates | No | One-to-many push, same auto-arrival semantics. |
 
-**Tell agents when to call `team_read_inbox` in their prompt:**
-```
-Before you finalize your output, call team_read_inbox to check for any corrections
-from the lead. If messages are waiting, incorporate them. If the inbox is empty, proceed.
-```
+**Push semantics — IMPORTANT:**
 
-Add this instruction to any agent that does multi-step work (audits, implementations, multi-file edits).
-Agents that call `team_read_inbox` once at natural checkpoints (after completing each contract, after each test run) will pick up lead corrections without requiring a dedicated team_wait cycle.
+When you `team_message` a teammate, the message is INSERTED into their session as a `<system-reminder>` on their next prompt step. They will see it regardless of what they were doing. They are instructed to:
+1. Stop their current iteration
+2. ACK back to you ("ACK — applying X")
+3. Apply your instruction
+4. Send RESULT back ("RESULT — Y, new state Z")
+
+**Resist the impulse to take over.** When verification (Protocol 2) fails:
+- DO send the failing output to the writer via team_message (push)
+- DO call team_wait or continue with another task while they fix it
+- DO NOT edit their files yourself, even if the fix looks trivial
+- DO NOT panic if you don't see immediate ACK — push delivers in the next prompt step (~1-30s)
+
+If 2 minutes pass with no ACK AND no story update on their side → THEN escalate (re-spawn, or message again with stronger instruction). Never edit their files as a "shortcut".
+
+The team_wait timeout is your patience floor: you wait at least 2 minutes before assuming someone is stuck. Combined with push delivery, this means writers respond in seconds, not minutes.
 
 ## Team communication contract (required for P2P and collaborative agents)
 

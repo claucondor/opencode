@@ -206,8 +206,12 @@ Timeout: <seconds>
 ## Notes
 
 ## Blocked by
-—
+- Reason: <one line description of the blocker>
+- Retry condition: <one of: "after T<NN> done" | "manual" | "auto: <bash check returning 0 when unblocked>">
+- Auto-retry: yes | no
 ```
+
+If the task is not currently blocked, write `—` under `## Blocked by` instead of the bullet structure. The structured form is required only when `Status: blocked`.
 
 Checklist granularity: **3-7 items** per story. Each item must be small enough that the agent can mark it `[x]` within one tool-call cycle (one file written, one command run, one decision made — not a whole phase).
 

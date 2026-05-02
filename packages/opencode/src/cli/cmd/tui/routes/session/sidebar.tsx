@@ -1,5 +1,5 @@
 import { useSync } from "@tui/context/sync"
-import { createMemo, createSignal, For, Show, Switch, Match } from "solid-js"
+import { createMemo, createSignal, createEffect, onCleanup, For, Show, Switch, Match } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useTheme } from "../../context/theme"
 import { Locale } from "@/util/locale"
@@ -383,6 +383,286 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
   )
 }
 
+// ── Plan + story watchers ──────────────────────────────────────────────────
+
+type StoryStatus = "pending" | "in_progress" | "done" | "blocked"
+type PlanTaskStatus = "open" | "done" | "blocked"
+
+interface StoryEntry {
+  taskId: string
+  title: string
+  agent: string
+  phase: number
+  status: StoryStatus
+  started: number
+  updatedMs: number
+  dependsOn: string[]
+  checklistDone: number
+  checklistTotal: number
+  currentItem: string
+  outputFiles: string[]
+  notes: string[]
+  blockedBy: string
+}
+
+interface PlanTask {
+  taskId: string
+  agent: string
+  description: string
+  status: PlanTaskStatus
+  storyPath: string
+}
+
+interface PlanPhase {
+  number: number
+  name: string
+  tasks: PlanTask[]
+}
+
+interface PlanData {
+  project: string
+  summary: string
+  decided: string[]
+  open: string[]
+  phases: PlanPhase[]
+}
+
+function parseStoryFile(content: string): StoryEntry | null {
+  const lines = content.split("\n")
+  const titleMatch = lines[0]?.match(/^#\s+(T\d+)\s+—\s+(.+)$/)
+  if (!titleMatch) return null
+  const taskId = titleMatch[1]
+  const title = titleMatch[2].trim()
+
+  const fields: Record<string, string> = {}
+  for (const raw of lines) {
+    const m = raw.match(/^\*\*([\w ]+):\*\*\s*(.*)$/)
+    if (!m) continue
+    fields[m[1].trim().toLowerCase()] = m[2].trim()
+  }
+
+  const statusRaw = (fields["status"] ?? "pending").toLowerCase() as StoryStatus
+  const status: StoryStatus =
+    statusRaw === "in_progress" || statusRaw === "done" || statusRaw === "blocked" ? statusRaw : "pending"
+
+  const startedRaw = fields["started"] ?? "—"
+  const started = startedRaw && startedRaw !== "—" && startedRaw !== "-" ? Date.parse(startedRaw) || 0 : 0
+  const updatedRaw = fields["updated"] ?? ""
+  const updatedMs = updatedRaw ? Date.parse(updatedRaw) || 0 : 0
+
+  const dependsRaw = fields["depends on"] ?? "—"
+  const dependsOn =
+    dependsRaw && dependsRaw !== "—" && dependsRaw !== "-"
+      ? dependsRaw
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean)
+      : []
+
+  let section: "checklist" | "output" | "notes" | "blocked" | "" = ""
+  const checklist: Array<{ done: boolean; text: string }> = []
+  const outputFiles: string[] = []
+  const notes: string[] = []
+  const blockedLines: string[] = []
+
+  for (const raw of lines) {
+    const heading = raw.match(/^##\s+(.+)$/)
+    if (heading) {
+      const h = heading[1].trim().toLowerCase()
+      if (h === "checklist") section = "checklist"
+      else if (h === "output files") section = "output"
+      else if (h === "notes") section = "notes"
+      else if (h === "blocked by") section = "blocked"
+      else section = ""
+      continue
+    }
+    if (section === "checklist") {
+      const item = raw.match(/^- \[([ x])\]\s+(.+)$/)
+      if (item) checklist.push({ done: item[1] === "x", text: item[2].trim() })
+      continue
+    }
+    if (section === "output") {
+      const item = raw.match(/^-\s+(.+)$/)
+      if (item) outputFiles.push(item[1].trim())
+      continue
+    }
+    if (section === "notes") {
+      const item = raw.match(/^-\s+(.+)$/)
+      if (item) notes.push(item[1].trim())
+      continue
+    }
+    if (section === "blocked") {
+      const item = raw.match(/^-\s+(.+)$/)
+      if (item) blockedLines.push(item[1].trim())
+      else if (raw.trim() && raw.trim() !== "—" && raw.trim() !== "-") blockedLines.push(raw.trim())
+    }
+  }
+
+  const checklistTotal = checklist.length
+  const checklistDone = checklist.filter((c) => c.done).length
+  const firstOpen = checklist.find((c) => !c.done)
+  const lastDone = [...checklist].reverse().find((c) => c.done)
+  const currentItem = firstOpen?.text ?? lastDone?.text ?? ""
+
+  const blockedBy = blockedLines.filter((b) => b !== "—" && b !== "-").join("; ")
+
+  return {
+    taskId,
+    title,
+    agent: fields["agent"] ?? "",
+    phase: Number.parseInt(fields["phase"] ?? "0", 10) || 0,
+    status,
+    started,
+    updatedMs,
+    dependsOn,
+    checklistDone,
+    checklistTotal,
+    currentItem,
+    outputFiles,
+    notes,
+    blockedBy,
+  }
+}
+
+function parsePlanFile(content: string): PlanData | null {
+  const lines = content.split("\n")
+  const projectMatch = lines[0]?.match(/^#\s+Plan:\s+(.+)$/)
+  if (!projectMatch) return null
+  const project = projectMatch[1].trim()
+
+  let section: "summary" | "decided" | "open" | "phases" | "" = ""
+  const summaryLines: string[] = []
+  const decided: string[] = []
+  const open: string[] = []
+  const phases: PlanPhase[] = []
+  let currentPhase: PlanPhase | null = null
+
+  for (let i = 1; i < lines.length; i++) {
+    const raw = lines[i]
+    const h2 = raw.match(/^##\s+(.+)$/)
+    if (h2) {
+      const h = h2[1].trim().toLowerCase()
+      if (h === "summary") section = "summary"
+      else if (h === "decided") section = "decided"
+      else if (h === "open") section = "open"
+      else if (h === "phases") section = "phases"
+      else section = ""
+      currentPhase = null
+      continue
+    }
+    if (section === "phases") {
+      const h3 = raw.match(/^###\s+Phase\s+(\d+)\s+—\s+(.+)$/)
+      if (h3) {
+        currentPhase = { number: Number.parseInt(h3[1], 10), name: h3[2].trim(), tasks: [] }
+        phases.push(currentPhase)
+        continue
+      }
+      if (currentPhase) {
+        const taskMatch = raw.match(/^-\s+\[([ x!])\]\s+(T\d+)\s+·\s+(\S+)\s+·\s+(.+?)\s+→\s+(\S+)\s*(?:<!--.*-->)?\s*$/)
+        if (taskMatch) {
+          const marker = taskMatch[1]
+          const status: PlanTaskStatus = marker === "x" ? "done" : marker === "!" ? "blocked" : "open"
+          currentPhase.tasks.push({
+            taskId: taskMatch[2],
+            agent: taskMatch[3],
+            description: taskMatch[4].trim(),
+            status,
+            storyPath: taskMatch[5].trim(),
+          })
+        }
+      }
+      continue
+    }
+    if (section === "summary") {
+      if (raw.trim()) summaryLines.push(raw.trim())
+      continue
+    }
+    if (section === "decided") {
+      const item = raw.match(/^-\s+(.+)$/)
+      if (item) decided.push(item[1].trim())
+      continue
+    }
+    if (section === "open") {
+      const item = raw.match(/^-\s+(.+)$/)
+      if (item) open.push(item[1].trim())
+    }
+  }
+
+  return {
+    project,
+    summary: summaryLines.join(" "),
+    decided,
+    open,
+    phases,
+  }
+}
+
+/** Poll .opencode/plans/stories/*.md every 2 s. Returns a reactive Map of taskId → StoryEntry. */
+function createStoriesWatcher(projectDir: () => string) {
+  const [map, setMap] = createSignal<Map<string, StoryEntry>>(new Map())
+
+  createEffect(() => {
+    const dir = projectDir() + "/.opencode/plans/stories"
+
+    const read = async () => {
+      const fsp = await import("node:fs/promises")
+      const files = await fsp.readdir(dir).catch(() => [] as string[])
+      const next = new Map<string, StoryEntry>()
+      for (const file of files) {
+        if (!file.endsWith(".md")) continue
+        const raw = await fsp.readFile(dir + "/" + file, "utf8").catch(() => "")
+        const entry = parseStoryFile(raw)
+        if (entry) next.set(entry.taskId, entry)
+      }
+      setMap(next)
+    }
+
+    read()
+    const timer = setInterval(read, 2_000)
+    onCleanup(() => clearInterval(timer))
+  })
+
+  return map
+}
+
+/** Poll .opencode/plans/PLAN.md every 2 s. Returns a reactive PlanData (or null). */
+function createPlanWatcher(projectDir: () => string) {
+  const [plan, setPlan] = createSignal<PlanData | null>(null)
+
+  createEffect(() => {
+    const file = projectDir() + "/.opencode/plans/PLAN.md"
+
+    const read = async () => {
+      const fsp = await import("node:fs/promises")
+      const raw = await fsp.readFile(file, "utf8").catch(() => "")
+      if (!raw) {
+        setPlan(null)
+        return
+      }
+      setPlan(parsePlanFile(raw))
+    }
+
+    read()
+    const timer = setInterval(read, 2_000)
+    onCleanup(() => clearInterval(timer))
+  })
+
+  return plan
+}
+
+function ageText(updatedMs: number): string {
+  if (!updatedMs) return ""
+  const s = Math.round((Date.now() - updatedMs) / 1_000)
+  if (s < 5) return "just now"
+  if (s < 60) return `${s}s`
+  if (s < 3_600) return `${Math.round(s / 60)}m`
+  return `${Math.round(s / 3_600)}h`
+}
+
+const STALE_MS = 5 * 60_000 // agent hasn't updated status in >5 min → warn
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
 function memberColor(status: string, theme: any) {
   switch (status) {
     case "busy":
@@ -405,7 +685,112 @@ function shortModel(model: string | undefined): string {
   return slash >= 0 ? model.slice(slash + 1) : model
 }
 
-/** Lead's team sidebar — compact overview with truncated per-member todos */
+/**
+ * Shared members lane — running / done / wrapping (shutdown / error).
+ * Used by both the lead's phase view and the fallback view so the user
+ * always sees who is alive vs. wrapping up regardless of which view is active.
+ */
+function TeamMembersLane(props: {
+  members: Array<{ name: string; sessionID: string; agent: string; status: string; model?: string }>
+  showActivity?: boolean
+}) {
+  const { theme } = useTheme()
+  const nav = useRoute()
+
+  const running = createMemo(() => props.members.filter((m) => m.status === "busy"))
+  const done = createMemo(() => props.members.filter((m) => m.status === "ready"))
+  const wrapping = createMemo(() =>
+    props.members.filter(
+      (m) => m.status === "shutdown_requested" || m.status === "shutdown" || m.status === "error",
+    ),
+  )
+
+  return (
+    <Show when={running().length + done().length + wrapping().length > 0}>
+      <Show when={running().length > 0}>
+        <text fg={theme.success} paddingTop={1} wrapMode="none">
+          ── running ({running().length})
+        </text>
+        <For each={running()}>
+          {(member) => (
+            <box
+              flexDirection="column"
+              onMouseUp={() => member.sessionID && nav.navigate({ type: "session", sessionID: member.sessionID })}
+            >
+              <box flexDirection="row" gap={1}>
+                <text flexShrink={0} fg={theme.success}>
+                  •
+                </text>
+                <text fg={theme.text} wrapMode="none">
+                  {member.name}
+                  <Show when={shortModel(member.model)}>
+                    <span style={{ fg: theme.textMuted }}> · {shortModel(member.model)}</span>
+                  </Show>
+                </text>
+              </box>
+              <Show when={props.showActivity !== false}>
+                <box paddingLeft={2}>
+                  <TeammateActivity sessionID={member.sessionID} />
+                </box>
+              </Show>
+            </box>
+          )}
+        </For>
+      </Show>
+      <Show when={done().length > 0}>
+        <text fg={theme.textMuted} paddingTop={1} wrapMode="none">
+          ── done ({done().length})
+        </text>
+        <For each={done()}>
+          {(member) => (
+            <box
+              flexDirection="row"
+              gap={1}
+              onMouseUp={() => member.sessionID && nav.navigate({ type: "session", sessionID: member.sessionID })}
+            >
+              <text flexShrink={0} fg={theme.textMuted}>
+                ✓
+              </text>
+              <text fg={theme.textMuted} wrapMode="none">
+                {member.name}
+                <Show when={shortModel(member.model)}>
+                  <span> · {shortModel(member.model)}</span>
+                </Show>
+              </text>
+            </box>
+          )}
+        </For>
+      </Show>
+      <Show when={wrapping().length > 0}>
+        <text fg={theme.textMuted} paddingTop={1} wrapMode="none">
+          ── wrapping ({wrapping().length})
+        </text>
+        <For each={wrapping()}>
+          {(member) => {
+            const isError = () => member.status === "error"
+            return (
+              <box
+                flexDirection="row"
+                gap={1}
+                onMouseUp={() => member.sessionID && nav.navigate({ type: "session", sessionID: member.sessionID })}
+              >
+                <text flexShrink={0} fg={isError() ? theme.error : theme.textMuted}>
+                  {isError() ? "✕" : "…"}
+                </text>
+                <text fg={isError() ? theme.error : theme.textMuted} wrapMode="none">
+                  {member.name}
+                  <span style={{ fg: theme.textMuted }}> — {member.status.replace(/_/g, " ")}</span>
+                </text>
+              </box>
+            )
+          }}
+        </For>
+      </Show>
+    </Show>
+  )
+}
+
+/** Lead's team kanban — phase-based lanes with live story-file progress */
 function TeamLeadSidebar(props: {
   teamInfo: any
   teamMembers: Array<{ name: string; sessionID: string; agent: string; status: string; model?: string }>
@@ -418,122 +803,300 @@ function TeamLeadSidebar(props: {
     depends_on?: string[]
   }>
 }) {
-  const sync = useSync()
   const { theme } = useTheme()
   const nav = useRoute()
+  const sync = useSync()
   const [expanded, setExpanded] = createSignal(true)
+  const [openTask, setOpenTask] = createSignal<string | null>(null)
+
+  const rawDir = () => sync.data.path.directory || process.cwd()
+  const planData = createPlanWatcher(rawDir)
+  const stories = createStoriesWatcher(rawDir)
+
+  const totals = createMemo(() => {
+    let done = 0
+    let total = 0
+    for (const s of stories().values()) {
+      done += s.checklistDone
+      total += s.checklistTotal
+    }
+    return { done, total }
+  })
+
+  const phaseProgress = createMemo(() => {
+    const data = planData()
+    if (!data) return { current: 0, total: 0 }
+    const total = data.phases.length
+    let current = 0
+    for (const p of data.phases) {
+      if (p.tasks.every((t) => t.status === "done")) current++
+      else break
+    }
+    return { current, total }
+  })
+
+  const completedTeamTasks = createMemo(() => props.teamTasks.filter((t) => t.status === "completed").length)
+
+  const findMemberForAgent = (agentName: string) =>
+    props.teamMembers.find((m) => m.agent === agentName && m.status === "busy") ??
+    props.teamMembers.find((m) => m.agent === agentName)
 
   return (
     <box>
+      {/* ── header ── */}
       <box flexDirection="row" gap={1} onMouseDown={() => setExpanded(!expanded())}>
         <text fg={theme.text}>{expanded() ? "▼" : "▶"}</text>
         <text fg={theme.text}>
           <b>Team</b>
-          <Show when={!expanded()}>
-            <span style={{ fg: theme.textMuted }}>
-              {" "}
-              ({props.teamMembers.filter((m) => m.status === "busy").length} active, {props.teamMembers.length} total)
-            </span>
-          </Show>
         </text>
+        <Show
+          when={planData()}
+          fallback={
+            <text fg={theme.textMuted} wrapMode="none">
+              <Show when={props.teamMembers.filter((m) => m.status === "busy").length > 0}>
+                <span style={{ fg: theme.success }}>
+                  {props.teamMembers.filter((m) => m.status === "busy").length} running
+                </span>
+              </Show>
+              <Show when={props.teamTasks.length > 0}>
+                {" "}
+                · {completedTeamTasks()}/{props.teamTasks.length} tasks
+              </Show>
+            </text>
+          }
+        >
+          <text fg={theme.textMuted} wrapMode="none">
+            Phase {phaseProgress().current}/{phaseProgress().total} · {totals().done}/{totals().total} ✓
+          </text>
+        </Show>
       </box>
+
       <Show when={expanded()}>
-        <For each={props.teamMembers}>
-          {(member) => {
-            const todos = createMemo(() =>
-              (sync.data.todo[member.sessionID] ?? []).filter((t: any) => t.status !== "completed"),
+        {/* Members lane shows alive vs. wrapping agents above the phase view */}
+        <TeamMembersLane members={props.teamMembers} showActivity={true} />
+        <Show
+          when={planData()}
+          fallback={<TeamTasksFallback {...props} completedTeamTasks={completedTeamTasks()} />}
+        >
+          {(data) => (
+            <For each={data().phases}>
+              {(phase) => {
+                const allDone = createMemo(() => phase.tasks.length > 0 && phase.tasks.every((t) => t.status === "done"))
+                return (
+                  <box paddingTop={1}>
+                    <text fg={allDone() ? theme.success : theme.textMuted} wrapMode="none">
+                      ── Phase {phase.number} — {phase.name}
+                      <Show when={allDone()}>
+                        <span style={{ fg: theme.success }}> ✓</span>
+                      </Show>
+                    </text>
+                    <For each={phase.tasks}>
+                      {(task) => {
+                        const story = createMemo(() => stories().get(task.taskId))
+                        const member = createMemo(() => findMemberForAgent(task.agent))
+                        const isStale = createMemo(() => {
+                          const s = story()
+                          return !!(
+                            s &&
+                            s.status === "in_progress" &&
+                            s.updatedMs > 0 &&
+                            Date.now() - s.updatedMs > STALE_MS
+                          )
+                        })
+                        const taskColor = createMemo(() => {
+                          const s = story()
+                          if (task.status === "done" || s?.status === "done") return theme.success
+                          if (task.status === "blocked" || s?.status === "blocked") return theme.warning
+                          if (s?.status === "in_progress") return theme.text
+                          return theme.textMuted
+                        })
+                        const icon = () => {
+                          const s = story()
+                          if (task.status === "done" || s?.status === "done") return "✓"
+                          if (task.status === "blocked" || s?.status === "blocked") return "!"
+                          if (s?.status === "in_progress") return "●"
+                          return "○"
+                        }
+                        const isExpanded = createMemo(() => openTask() === task.taskId)
+                        return (
+                          <box
+                            flexDirection="column"
+                            onMouseUp={() => {
+                              const m = member()
+                              if (m?.sessionID && (story()?.status === "in_progress" || m.status === "busy")) {
+                                nav.navigate({ type: "session", sessionID: m.sessionID })
+                                return
+                              }
+                              setOpenTask(isExpanded() ? null : task.taskId)
+                            }}
+                          >
+                            <box flexDirection="row" gap={1}>
+                              <text flexShrink={0} fg={taskColor()}>
+                                {icon()}
+                              </text>
+                              <text fg={taskColor()} wrapMode="none">
+                                {task.taskId} · {task.agent}
+                                <Show when={story() && story()!.checklistTotal > 0}>
+                                  <span style={{ fg: theme.textMuted }}>
+                                    {" "}
+                                    {story()!.checklistDone}/{story()!.checklistTotal}
+                                  </span>
+                                </Show>
+                                <Show when={isStale()}>
+                                  <span style={{ fg: theme.warning }}> ⚠</span>
+                                </Show>
+                              </text>
+                            </box>
+                            {/* Task detail line — wrapped, indented, never crowds the title */}
+                            <Show
+                              when={
+                                story()?.status === "pending" ||
+                                story()?.status === "blocked" ||
+                                (story()?.status === "in_progress" && (story()?.currentItem || story()?.updatedMs))
+                              }
+                            >
+                              <box paddingLeft={2}>
+                                <text fg={theme.textMuted} wrapMode="word">
+                                  <Show when={story()?.status === "pending"}>pending</Show>
+                                  <Show when={story()?.status === "in_progress" && story()?.currentItem}>
+                                    {story()!.currentItem}
+                                  </Show>
+                                  <Show when={story()?.status === "in_progress" && story()?.updatedMs}>
+                                    <Show when={story()?.currentItem}>
+                                      <span> · </span>
+                                    </Show>
+                                    <span style={{ fg: isStale() ? theme.warning : theme.textMuted }}>
+                                      {ageText(story()!.updatedMs)} ago
+                                    </span>
+                                  </Show>
+                                  <Show when={story()?.status === "blocked" && story()?.blockedBy}>
+                                    <span style={{ fg: theme.error }}>blocked: {story()!.blockedBy}</span>
+                                  </Show>
+                                </text>
+                              </box>
+                            </Show>
+                            <Show when={isExpanded() && story()}>
+                              <box paddingLeft={2} paddingTop={0}>
+                                <Show when={story()!.checklistTotal > 0}>
+                                  <text fg={theme.textMuted} wrapMode="none">
+                                    Checklist:
+                                  </text>
+                                  <For
+                                    each={[...Array(story()!.checklistDone).fill(true), ...Array(story()!.checklistTotal - story()!.checklistDone).fill(false)]}
+                                  >
+                                    {(d, i) => (
+                                      <text fg={d ? theme.success : theme.textMuted} wrapMode="none">
+                                        {d ? "[x]" : "[ ]"} item {i() + 1}
+                                      </text>
+                                    )}
+                                  </For>
+                                </Show>
+                                <Show when={story()!.outputFiles.length > 0}>
+                                  <text fg={theme.textMuted} wrapMode="none">
+                                    Output:
+                                  </text>
+                                  <For each={story()!.outputFiles}>
+                                    {(f) => (
+                                      <text fg={theme.textMuted} wrapMode="none">
+                                        → {f}
+                                      </text>
+                                    )}
+                                  </For>
+                                </Show>
+                                <Show when={story()!.notes.length > 0}>
+                                  <text fg={theme.textMuted} wrapMode="none">
+                                    Notes:
+                                  </text>
+                                  <For each={story()!.notes}>
+                                    {(n) => (
+                                      <text fg={theme.textMuted} wrapMode="word">
+                                        - {n}
+                                      </text>
+                                    )}
+                                  </For>
+                                </Show>
+                              </box>
+                            </Show>
+                          </box>
+                        )
+                      }}
+                    </For>
+                  </box>
+                )
+              }}
+            </For>
+          )}
+        </Show>
+      </Show>
+    </box>
+  )
+}
+
+/** Original team-task fallback for when no PLAN.md exists yet (or for non-Flow teams). */
+function TeamTasksFallback(props: {
+  teamMembers: Array<{ name: string; sessionID: string; agent: string; status: string; model?: string }>
+  teamTasks: Array<{
+    id: string
+    content: string
+    status: string
+    priority: string
+    assignee?: string
+    depends_on?: string[]
+  }>
+  completedTeamTasks: number
+}) {
+  const { theme } = useTheme()
+  const nav = useRoute()
+
+  return (
+    <box>
+      <TeamMembersLane members={props.teamMembers} showActivity={true} />
+      <Show when={props.teamTasks.length > 0}>
+        <text fg={theme.textMuted} paddingTop={1}>
+          ── tasks
+        </text>
+        <For each={props.teamTasks}>
+          {(task) => {
+            const assignee = createMemo(() =>
+              task.assignee ? props.teamMembers.find((m) => m.name === task.assignee) : undefined,
             )
-            const visible = createMemo(() => todos().slice(0, 2))
-            const remaining = createMemo(() => Math.max(0, todos().length - 2))
+            const blockedByNames = createMemo(() => {
+              if (!task.depends_on?.length) return ""
+              return task.depends_on
+                .map((depId) => {
+                  const depTask = props.teamTasks.find((t) => t.id === depId)
+                  return depTask?.assignee ?? `#${depId}`
+                })
+                .join(", ")
+            })
             return (
               <box
-                flexDirection="column"
+                flexDirection="row"
+                gap={1}
                 onMouseUp={() => {
-                  if (member.sessionID) nav.navigate({ type: "session", sessionID: member.sessionID })
+                  const a = assignee()
+                  if (a?.sessionID) nav.navigate({ type: "session", sessionID: a.sessionID })
                 }}
               >
-                <box flexDirection="row" gap={1}>
-                  <text flexShrink={0} fg={memberColor(member.status, theme)}>
-                    •
-                  </text>
-                  <text fg={theme.text} wrapMode="word">
-                    {member.name}
-                    <Show when={shortModel(member.model)}>
-                      <span style={{ fg: theme.textMuted }}> · {shortModel(member.model)}</span>
-                    </Show>
-                  </text>
-                </box>
-                <Show when={member.status === "busy"}>
-                  <TeammateActivity sessionID={member.sessionID} />
-                </Show>
-                <Show when={visible().length > 0}>
-                  <box paddingLeft={2}>
-                    <For each={visible()}>{(t: any) => <TodoItem status={t.status} content={t.content} />}</For>
-                    <Show when={remaining() > 0}>
-                      <text fg={theme.textMuted}>+{remaining()} more</text>
-                    </Show>
-                  </box>
-                </Show>
+                <text fg={teamTaskColor(task.status, theme)} flexShrink={0} wrapMode="none">
+                  {teamTaskIcon(task.status)}
+                </text>
+                <text fg={task.status === "in_progress" ? theme.text : theme.textMuted} wrapMode="word">
+                  {task.content}
+                  <Show when={task.assignee}>
+                    <span style={{ fg: theme.primary }}> @{task.assignee}</span>
+                  </Show>
+                  <Show when={task.status === "blocked" && blockedByNames()}>
+                    <span style={{ fg: theme.textMuted }}> (blocked by {blockedByNames()})</span>
+                  </Show>
+                </text>
               </box>
             )
           }}
         </For>
-        <Show when={props.teamTasks.length > 0}>
-          <text fg={theme.textMuted} paddingTop={1}>
-            Tasks
-          </text>
-          <For each={props.teamTasks}>
-            {(task) => {
-              const assignee = createMemo(() =>
-                task.assignee ? props.teamMembers.find((m) => m.name === task.assignee) : undefined,
-              )
-              // resolve "blocked by #N" → "blocked by <assignee name>"
-              const blockedByNames = createMemo(() => {
-                if (!task.depends_on || task.depends_on.length === 0) return ""
-                return task.depends_on
-                  .map((depId) => {
-                    const depTask = props.teamTasks.find((t) => t.id === depId)
-                    return depTask?.assignee ?? `#${depId}`
-                  })
-                  .join(", ")
-              })
-              return (
-                <box
-                  flexDirection="column"
-                  onMouseUp={() => {
-                    const a = assignee()
-                    if (a?.sessionID) nav.navigate({ type: "session", sessionID: a.sessionID })
-                  }}
-                >
-                  <box flexDirection="row" gap={1}>
-                    <text fg={teamTaskColor(task.status, theme)} flexShrink={0} wrapMode="none">
-                      {teamTaskIcon(task.status)}
-                    </text>
-                    <text fg={task.status === "in_progress" ? theme.text : theme.textMuted} wrapMode="word">
-                      {task.content}
-                      <Show when={task.assignee}>
-                        <span style={{ fg: theme.primary }}> @{task.assignee}</span>
-                      </Show>
-                    </text>
-                  </box>
-                  <Show when={task.depends_on && task.depends_on.length > 0 && task.status === "blocked"}>
-                    <text fg={theme.textMuted} paddingLeft={2} wrapMode="none">
-                      blocked by {blockedByNames()}
-                    </text>
-                  </Show>
-                  <Show when={task.status === "in_progress" && assignee()?.status === "busy"}>
-                    <TeammateActivity sessionID={assignee()!.sessionID} />
-                  </Show>
-                </box>
-              )
-            }}
-          </For>
-          <Show when={props.teamTasks.filter((t) => t.status === "completed").length > 0}>
-            <text fg={theme.textMuted}>
-              {props.teamTasks.filter((t) => t.status === "completed").length}/{props.teamTasks.length} completed
-            </text>
-          </Show>
-        </Show>
+        <text fg={theme.textMuted}>
+          {props.completedTeamTasks}/{props.teamTasks.length} completed
+        </text>
       </Show>
     </box>
   )

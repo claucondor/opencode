@@ -1,4 +1,5 @@
 import z from "zod"
+import path from "path"
 import { Log } from "../util/log"
 import { Bus } from "../bus"
 import { Instance } from "../project/instance"
@@ -31,7 +32,87 @@ export {
 /** Write tools that are denied during plan-approval or delegate mode */
 export const WRITE_TOOLS = ["bash", "write", "edit", "multiedit", "apply_patch"] as const
 
+/** File-mutating tools whose permission scope is restricted by the story's Output files. */
+const FILE_MUTATION_TOOLS = ["edit", "write", "multiedit", "apply_patch"] as const
+
 const log = Log.create({ service: "team" })
+
+/**
+ * Extract a story file path (relative to worktree) from a teammate prompt.
+ * Recognises `.opencode/plans/stories/T<NN>-<slug>.md` references the orchestrator
+ * is instructed to embed in every spawn prompt.
+ */
+function extractStoryPath(prompt: string): string | undefined {
+  const m = prompt.match(/(?:^|[\s(`'"])(\.opencode\/plans\/stories\/[\w.-]+\.md)/)
+  return m?.[1]
+}
+
+/**
+ * Read the `## Output files` bullet list from a story file.
+ * Returns relative paths (as written), with leading `- ` and inline backticks stripped.
+ * Returns an empty array if the section is missing, empty, or unreadable.
+ */
+async function parseOutputFiles(storyRelPath: string): Promise<string[]> {
+  try {
+    const abs = path.isAbsolute(storyRelPath) ? storyRelPath : path.join(Instance.worktree, storyRelPath)
+    const file = Bun.file(abs)
+    if (!(await file.exists())) return []
+    const content = await file.text()
+    const sectionMatch = content.match(/##\s+Output files\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+    if (!sectionMatch) return []
+    const body = sectionMatch[1]
+    const paths: string[] = []
+    for (const rawLine of body.split("\n")) {
+      const line = rawLine.trim()
+      if (!line) continue
+      if (!line.startsWith("-")) continue
+      const stripped = line.replace(/^-\s*/, "").replace(/`/g, "").trim()
+      if (!stripped) continue
+      // Drop inline notes after first whitespace if present.
+      const candidate = stripped.split(/\s+/)[0]
+      if (candidate) paths.push(candidate)
+    }
+    return paths
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Build deny-all + allowlist permission rules for the file-mutation tools.
+ * Order matters: deny `*` is pushed first, then allow rules for declared paths.
+ * `findLast` in PermissionNext.evaluate returns the allow rule for matching paths,
+ * and the disabled() check (which only strips when the LAST rule is `*`+deny) is
+ * not triggered because the allow rules come last.
+ */
+function buildOutputFilesPermissionRules(
+  outputFiles: string[],
+): Array<{ permission: string; pattern: string; action: "deny" | "allow" }> {
+  if (outputFiles.length === 0) return []
+  const rules: Array<{ permission: string; pattern: string; action: "deny" | "allow" }> = []
+  for (const tool of FILE_MUTATION_TOOLS) {
+    rules.push({ permission: tool, pattern: "*", action: "deny" })
+    for (const f of outputFiles) {
+      rules.push({ permission: tool, pattern: f, action: "allow" })
+    }
+  }
+  return rules
+}
+
+/** Names of agent types whose teammates must be restricted to declared Output files. */
+const OUTPUT_RESTRICTED_AGENTS = new Set([
+  "flow-workspace-setup",
+  "flow-cadence-writer",
+  "flow-test-architect",
+  "flow-security-auditor",
+  "flow-red-team-auditor",
+  "flow-cadence-deploy",
+  "flow-cu-profiler",
+  "flow-economic-designer",
+  "flow-storage-architect",
+  "flow-cross-vm-bridge",
+  "flow-frontend-dev",
+])
 
 /** Storage key for a team's config */
 function configKey(name: string): string[] {
@@ -443,6 +524,25 @@ export namespace Team {
       )
     }
 
+    // Single-writer permission system: parse the teammate's story file and restrict
+    // file-mutation tools to the declared `## Output files` paths. The deny `*` rule
+    // is pushed FIRST so the allow rules (one per declared path) are matched last,
+    // which both wins evaluation and avoids triggering PermissionNext.disabled().
+    const storyPath = extractStoryPath(input.prompt)
+    if (storyPath && OUTPUT_RESTRICTED_AGENTS.has(input.agent.name)) {
+      const outputFiles = await parseOutputFiles(storyPath)
+      const outputRules = buildOutputFilesPermissionRules(outputFiles)
+      if (outputRules.length > 0) {
+        log.info("applying single-writer permission rules", {
+          teamName: input.teamName,
+          name: input.name,
+          storyPath,
+          outputFiles,
+        })
+        rules.push(...outputRules)
+      }
+    }
+
     const session = await Session.createNext({
       parentID: input.parentSessionID,
       directory: Inst.directory,
@@ -506,15 +606,23 @@ export namespace Team {
       `You are "${input.name}", a teammate in team "${input.teamName}".`,
       `Your agent type is "${input.agent.name}", using model ${label}.`,
       "",
-      "Team tools available to you:",
-      "- team_message: send a message to the lead or another teammate (use their name, e.g. 'reviewer' or 'lead')",
-      "- team_wait: block and wait until someone sends you a message (works for peer messages too, not just lead)",
-      "- team_broadcast: send a message to all teammates",
-      "- team_tasks: view/add/complete tasks on the shared task list",
-      "- team_claim: claim a pending task from the shared task list",
+      "Team communication — 4 levels with symmetric push protocol:",
       "",
-      "You do NOT have access to team_create, team_spawn, team_shutdown, or team_cleanup.",
-      "Only the team lead can manage the team structure.",
+      "1. team_message (PUSH) — async interrupt to a specific teammate or 'lead'.",
+      "   Messages arrive at the recipient's session as <system-reminder> on their next prompt step,",
+      "   regardless of what they were doing. Use for: corrections, urgent instructions, status updates.",
+      "",
+      "2. team_wait — block YOUR turn until any teammate sends YOU a message (max 2min timeout).",
+      "   Use when you have nothing to do and are explicitly waiting for input.",
+      "",
+      "3. team_read_inbox — non-blocking poll of YOUR inbox. Returns immediately with any unread.",
+      "   Less needed now that messages auto-push. Use for: explicit checkpoint, or to clear queued msgs.",
+      "",
+      "4. team_broadcast — push a single message to ALL teammates. Same auto-arrival as team_message.",
+      "",
+      "team_tasks / team_claim — view and claim from the shared task list (separate from inbox).",
+      "",
+      "You do NOT have access to team_create, team_spawn, team_shutdown, team_cleanup.",
       ...skillContext,
       ...planInstructions,
       "ALWAYS REPORT TO LEAD WHEN DONE: When your task is complete, send your FULL OUTPUT to the lead",
@@ -537,22 +645,40 @@ export namespace Team {
       "IMPORTANT: Your plain text output is NOT visible to the team lead or other teammates.",
       "You MUST use team_message or team_broadcast to communicate. Just typing a response is not enough.",
       "",
-      "COORDINATION RULES — follow these to avoid infinite loops:",
-      "1. Every task has a finish line. Before starting, identify what 'done' looks like for your specific task.",
-      "2. PEER-TO-PEER (when your instructions say to send to another teammate, not the lead):",
-      "   - Send your output to the peer via team_message (use their name, e.g. 'reviewer')",
-      "   - Then call team_wait to block until they respond",
-      "   - When they respond, act on their feedback (apply corrections, etc.)",
-      "   - Max 3 rounds of peer exchange. After round 3, report your final status to the lead and stop.",
-      "   - The lead decides whether to continue — do not keep going on your own after round 3.",
-      "3. LEAD REPORT (when your instructions say to report to lead):",
-      "   - Send your full output to the lead via team_message (to: 'lead')",
-      "   - Then call team_wait to yield and wait for the lead's verdict.",
-      "   - If the lead sends a correction: apply it, send corrected output, call team_wait again.",
-      "     Max 2 correction rounds — after that, report status and call team_wait.",
-      "   - If the lead sends a shutdown signal or says you are done: stop, do not call team_wait.",
-      "4. Do not send acknowledgement messages ('Got it', 'OK', 'thanks') to anyone.",
-      "   Every message you send wakes up the recipient — only send when you have real content.",
+      "COORDINATION RULES — symmetric push protocol:",
+      "",
+      "WHEN YOU RECEIVE a push (system-reminder with 'New message from X'):",
+      "1. Stop your current iteration immediately. Do not finish the current edit/bash first.",
+      "2. Read the message.",
+      "3. Send a brief ACK back via team_message to that sender: 'ACK — applying <action>' or 'ACK — clarifying'.",
+      "4. Apply the action (fix, change, or ask for clarification).",
+      "5. Send RESULT back via team_message: 'RESULT — <what you did>, <new state>'.",
+      "6. Resume your iteration.",
+      "",
+      "NEVER stay silent after receiving a push. The sender will assume you are ignoring them",
+      "and take the work into their own hands, breaking the team architecture. A two-line ACK",
+      "+ RESULT prevents this. The cost is one extra tool call. The benefit is the sender",
+      "trusts your responsiveness and stops trying to micromanage your files.",
+      "",
+      "WHEN YOU SEND a push to a teammate:",
+      "1. After sending, you may call team_wait to yield your turn — they will ACK quickly.",
+      "2. Trust the push system: messages always arrive in the next prompt step.",
+      "3. Do NOT start fixing their files yourself just because you are anxious about silence.",
+      "4. If 2 minutes pass with no ACK and no progress in their story file → THEN escalate.",
+      "",
+      "PEER-TO-PEER (instructions tell you to coordinate with another teammate, not the lead):",
+      "- Send your output to the peer via team_message (push). They will ACK + RESULT.",
+      "- Max 3 rounds of peer exchange. After round 3, report final status to lead and stop.",
+      "",
+      "LEAD REPORT (instructions tell you to report to lead):",
+      "- Send your full output to the lead via team_message (push).",
+      "- Lead will ACK and either approve or send corrections (also push).",
+      "- If lead sends correction: apply it, send RESULT, wait for next decision.",
+      "- Max 2 correction rounds. If still unresolved, set Status: blocked in your story and report.",
+      "- If the lead sends a shutdown signal or says you are done: stop, do not call team_wait.",
+      "",
+      "NEVER send acknowledgement messages without content ('Got it', 'OK', 'thanks').",
+      "Every message wakes the recipient — make it count. ACK + RESULT counts. Empty 'OK' does not.",
       "",
       "Your instructions:",
       input.prompt,

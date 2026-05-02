@@ -9,6 +9,7 @@ import { Inbox } from "./inbox"
 
 const log = Log.create({ service: "team.messaging" })
 const MAX_TEXT = 10 * 1024
+const RECEIPT_PREFIX = "[receipt]"
 
 function validateText(text: string) {
   if (text.length <= MAX_TEXT) return
@@ -17,6 +18,10 @@ function validateText(text: string) {
 
 function messageId(): string {
   return `im_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function isReceipt(text: string): boolean {
+  return text.startsWith(RECEIPT_PREFIX)
 }
 
 export namespace TeamMessaging {
@@ -38,7 +43,18 @@ export namespace TeamMessaging {
       if (!targetSessionID) throw new Error(`Could not find lead session for team "${input.teamName}"`)
     } else {
       const member = team.members.find((m) => m.name === input.to)
-      if (member?.status === "shutdown") throw new Error(`Member "${input.to}" has shut down`)
+      if (member?.status === "shutdown") {
+        throw new Error(
+          `Cannot deliver to "${input.to}": member has shut down. ` +
+            `Re-spawn via team_spawn or send to "lead" / another active member instead.`,
+        )
+      }
+      if (member?.status === "error") {
+        throw new Error(
+          `Cannot deliver to "${input.to}": member is in error state. ` +
+            `Inspect with team_status, then re-spawn or route to another member.`,
+        )
+      }
 
       if (!member) {
         // Race condition: recipient may not be registered yet (e.g., spawned after sender started).
@@ -78,8 +94,18 @@ export namespace TeamMessaging {
       timestamp: Date.now(),
     })
 
-    // Inject into session (delivery mechanism), tagged with inbox ID for dedup
-    await injectMessage(targetSessionID, input.from, input.text, inboxId)
+    // Inject into session (delivery mechanism), tagged with inbox ID for dedup.
+    // Inbox is the source of truth — if injection fails, the message is still
+    // persisted and will be picked up by the recipient on their next read.
+    try {
+      await injectMessage(targetSessionID, input.from, input.text, inboxId)
+    } catch (err) {
+      log.warn("inject failed", {
+        teamName: input.teamName,
+        to: input.to,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
 
     log.info("message sent", { teamName: input.teamName, from: input.from, to: input.to })
     await Bus.publish(TeamEvent.Message, {
@@ -175,9 +201,12 @@ export namespace TeamMessaging {
     const read = await Inbox.markRead(teamName, agentName)
     if (read.length === 0) return 0
 
-    // Group by sender for batched receipts
+    // Group by sender for batched receipts.
+    // Skip receipts themselves so reading "X read your message" does not
+    // generate "Y read X's receipt" — that loop bounces forever.
     const bySender = new Map<string, number>()
     for (const msg of read) {
+      if (isReceipt(msg.text)) continue
       bySender.set(msg.from, (bySender.get(msg.from) ?? 0) + 1)
     }
 
@@ -301,6 +330,26 @@ export namespace TeamMessaging {
     }
   }
 
+  function reminderText(fromName: string, text: string): string {
+    return [
+      "<system-reminder>",
+      `New message from ${fromName}:`,
+      text,
+      "",
+      "This message arrived while you were working. Read it and decide:",
+      "- If it's a correction or instruction → apply it BEFORE continuing your current task",
+      "- If it's informational → acknowledge and continue",
+      "- If you cannot apply it → set Status: blocked in your story and reply with the blocker",
+      "",
+      "After acting on this message, you MUST reply via team_message — never stay silent.",
+      "Send a brief ACK + RESULT so the sender knows you received and what state you are in:",
+      `- "ACK — applying <action>" before you start`,
+      `- "RESULT — <outcome>, <new state>" after you finish`,
+      "The sender will lose patience and take the work into their own hands if you stay silent.",
+      "</system-reminder>",
+    ].join("\n")
+  }
+
   /**
    * Inject a synthetic user message into a session from a teammate.
    * This is how teammates "receive" messages — as user messages
@@ -336,7 +385,7 @@ export namespace TeamMessaging {
       messageID: msgId,
       sessionID,
       type: "text",
-      text: `[Team message from ${fromName}]: ${text}`,
+      text: reminderText(fromName, text),
       synthetic: true,
       ...(inboxMessageId ? { metadata: { inboxMessageId } } : {}),
     })

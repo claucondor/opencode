@@ -153,8 +153,30 @@ export namespace Agent {
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
+            // Write tools — orchestrator coordinates, never implements
+            edit: "deny",
+            write: "deny",
+            multiedit: "deny",
+            apply_patch: "deny",
+            notebookedit: "deny",
+            // Bash limited to read-only verification commands
+            bash: {
+              "*": "deny",
+              "ls *": "allow",
+              "ls": "allow",
+              "cat *": "allow",
+              "grep *": "allow",
+              "find *": "allow",
+              "wc *": "allow",
+              "head *": "allow",
+              "tail *": "allow",
+              "flow test*": "allow",
+              "flow cadence lint*": "allow",
+              "flow accounts get*": "allow",
+            },
             todoread: "deny",
             todowrite: "deny",
+            update_plan: "allow",
           }),
           user,
         ),

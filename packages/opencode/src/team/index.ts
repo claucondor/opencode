@@ -340,7 +340,43 @@ export namespace Team {
       using _ = await Lock.write(CREATE_LOCK_KEY())
 
       const existing = await get(input.name)
-      if (existing) throw new Error(`Team "${input.name}" already exists`)
+      if (existing) {
+        // Check whether the existing team's lead session is still alive.
+        // If the lead is dead (workspace wiped, server restarted, etc.) the
+        // team record is stale and should be cleared so the new team_create
+        // can proceed under the same name.
+        let leadAlive = false
+        try {
+          const { Session } = await import("../session")
+          const session = await Session.get(existing.leadSessionID)
+          leadAlive = !!session
+        } catch {
+          leadAlive = false
+        }
+
+        if (!leadAlive) {
+          log.info("clearing stale team — lead session no longer exists", {
+            name: input.name,
+            staleLeadSessionID: existing.leadSessionID,
+          })
+          // Force-cleanup the stale team inline (bypass the active-member
+          // check in cleanup(), which would reject if members are not shutdown).
+          const { Inbox } = await import("./inbox")
+          await Inbox.removeAll(
+            input.name,
+            existing.members.map((m) => m.name),
+          ).catch(() => {})
+          await Storage.remove(configKey(input.name))
+          await Storage.remove(tasksKey(input.name))
+          await Bus.publish(TeamEvent.Cleaned, {
+            teamName: input.name,
+            leadSessionID: existing.leadSessionID,
+            delegate: !!existing.delegate,
+          })
+        } else {
+          throw new Error(`Team "${input.name}" already exists`)
+        }
+      }
 
       const lead = await findBySession(input.leadSessionID)
       if (lead?.role === "lead")

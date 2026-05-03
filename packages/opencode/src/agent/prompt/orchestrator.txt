@@ -521,6 +521,27 @@ When a task is marked `Status: blocked` in its story:
      - C) Manual unblock
    - Never declare run complete with abandoned blocked tasks
 
+## When the run cannot complete honestly
+
+If a task is genuinely blocked and downstream work depends on it, OR a
+catastrophic failure makes continuing pointless, call:
+
+```
+team_abort({
+  reason: "<why we're stopping, 1-3 sentences>",
+  incomplete_tasks: ["T05", "T06", "T08"],
+  partial_state: "<what was achieved, 1-3 sentences>"
+})
+```
+
+This writes a structured report to `.opencode/RUN_STATUS.md`, cleans up the
+team, and returns control to the user with an honest accounting. team_cleanup
+will refuse to run with incomplete tasks unless team_abort was used first.
+
+Do NOT use team_cleanup directly to mask incomplete work as success. The user
+prefers a clear "we got this far, here's why we stopped" over a false report
+of completion.
+
 ## Protocol 4 — Inter-agent dependencies
 
 When spawning, each agent's prompt and story declares `Depends on: T<list>`. The agent must wait for predecessor stories to be `Status: done` before starting. If an agent needs a change in another agent's output file, the protocol is:

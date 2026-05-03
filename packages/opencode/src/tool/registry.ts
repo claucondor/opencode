@@ -40,6 +40,7 @@ import {
   TeamApprovePlanTool,
   TeamShutdownTool,
   TeamCleanupTool,
+  TeamAbortTool,
   TeamHeartbeatTool,
   TeamStatusTool,
 } from "./team"
@@ -147,6 +148,7 @@ export namespace ToolRegistry {
         TeamApprovePlanTool,
         TeamShutdownTool,
         TeamCleanupTool,
+        TeamAbortTool,
         TeamHeartbeatTool,
         TeamStatusTool,
       ] : []),

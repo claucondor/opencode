@@ -1,4 +1,5 @@
 import z from "zod"
+import path from "path"
 import { Tool } from "./tool"
 import { Team, TeamTasks, WRITE_TOOLS, auditMemberFiles, type TeamTask } from "../team"
 import { TeamMessaging } from "../team/messaging"
@@ -6,6 +7,7 @@ import { Inbox } from "../team/inbox"
 import { Session } from "../session"
 import { Agent } from "../agent/agent"
 import { Provider } from "../provider/provider"
+import { Instance } from "../project/instance"
 import { Bus } from "../bus"
 import { TeamEvent } from "../team/events"
 
@@ -1073,9 +1075,16 @@ export const TeamStatusTool = Tool.define("team_status", {
 export const TeamCleanupTool = Tool.define("team_cleanup", {
   description:
     "Clean up the team by removing all team resources (config, task list). " +
-    "All teammates must be shut down first. Only the lead should call this.",
+    "All teammates must be shut down first. Only the lead should call this. " +
+    "Refuses if PLAN.md has incomplete tasks unless accept_incomplete is true (use team_abort instead).",
   parameters: z.object({
     name: z.string().describe("Team name to clean up"),
+    accept_incomplete: z
+      .boolean()
+      .optional()
+      .describe(
+        "Bypass the incomplete-task check. Reserved for team_abort — direct callers should not set this.",
+      ),
   }),
   async execute(params, ctx) {
     // Authorization: only the lead of this specific team can clean it up
@@ -1085,6 +1094,36 @@ export const TeamCleanupTool = Tool.define("team_cleanup", {
         title: "Error",
         output: "Only the lead of this team can clean it up.",
         metadata: {},
+      }
+    }
+
+    // Refuse cleanup if PLAN.md has incomplete tasks unless explicit override.
+    // This forces the orchestrator to use team_abort with a reason rather
+    // than silently cleanup mid-run with tasks pending.
+    if (!params.accept_incomplete) {
+      const planPath = path.join(Instance.worktree, ".opencode", "plans", "PLAN.md")
+      const planFile = Bun.file(planPath)
+      if (await planFile.exists()) {
+        const planContent = await planFile.text()
+        const pending = (planContent.match(/^\s*-\s*\[ \]/gm) || []).length
+        const blocked = (planContent.match(/^\s*-\s*\[!\]/gm) || []).length
+        if (pending + blocked > 0) {
+          const incompleteMetadata: Record<string, unknown> = {
+            error: "incomplete_tasks",
+            pending,
+            blocked,
+          }
+          return {
+            title: "Cannot cleanup with incomplete tasks",
+            output:
+              `PLAN.md has ${pending} pending and ${blocked} blocked task(s).\n\n` +
+              `Cleanup would silently end the run with work undone. Instead:\n` +
+              `  1. Complete the remaining tasks (verify pass + checklist), OR\n` +
+              `  2. Call team_abort(reason, incomplete_tasks, partial_state) to ` +
+              `end the run honestly with a structured report.`,
+            metadata: incompleteMetadata,
+          }
+        }
       }
     }
 
@@ -1108,6 +1147,84 @@ export const TeamCleanupTool = Tool.define("team_cleanup", {
         output: `Failed to clean up team: ${msg}`,
         metadata: {},
       }
+    }
+  },
+})
+
+export const TeamAbortTool = Tool.define("team_abort", {
+  description:
+    "End the run honestly when work cannot complete. Writes a structured report to " +
+    ".opencode/RUN_STATUS.md (reason, incomplete tasks, partial state) and cleans " +
+    "up the team. The only honest exit when tasks remain undone — preferred over " +
+    "team_cleanup with pending or blocked tasks.",
+  parameters: z.object({
+    reason: z
+      .string()
+      .describe("Why the run cannot continue. 1-3 sentences."),
+    incomplete_tasks: z
+      .array(z.string())
+      .describe("Task IDs left undone, e.g. ['T05', 'T06', 'T08']."),
+    partial_state: z
+      .string()
+      .describe("What was achieved before stopping. 1-3 sentences."),
+  }),
+  async execute(params, ctx) {
+    // Authorization: only a team lead can abort the run.
+    const teamInfo = await Team.findBySession(ctx.sessionID)
+    if (!teamInfo || teamInfo.role !== "lead") {
+      return {
+        title: "Error",
+        output: "Only the team lead can call team_abort.",
+        metadata: {},
+      }
+    }
+
+    const teamName = teamInfo.team.name
+    const timestamp = new Date().toISOString()
+    const incompleteList = params.incomplete_tasks.length
+      ? params.incomplete_tasks.map((id) => `- ${id}`).join("\n")
+      : "- (none listed)"
+
+    const report =
+      `# Run aborted at ${timestamp}\n\n` +
+      `## Reason\n${params.reason}\n\n` +
+      `## Incomplete tasks\n${incompleteList}\n\n` +
+      `## Partial state\n${params.partial_state}\n\n` +
+      `## Next steps for user\n` +
+      `Inspect the workspace and decide whether to retry, redesign, or accept partial.\n`
+
+    const reportPath = path.join(Instance.worktree, ".opencode", "RUN_STATUS.md")
+    try {
+      await Bun.write(reportPath, report)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const errorMetadata: Record<string, unknown> = { error: "write_failed" }
+      return {
+        title: "team_abort failed",
+        output: `Could not write RUN_STATUS.md: ${msg}`,
+        metadata: errorMetadata,
+      }
+    }
+
+    let cleanupNote = ""
+    try {
+      await Team.cleanup(teamName)
+    } catch (err: unknown) {
+      cleanupNote = `\n\nNote: cleanup raised an error: ${err instanceof Error ? err.message : String(err)}`
+    }
+
+    const successMetadata: Record<string, unknown> = {
+      reason: params.reason,
+      incomplete_tasks: params.incomplete_tasks,
+      report_path: reportPath,
+    }
+    return {
+      title: "Run aborted",
+      output:
+        `Wrote ${reportPath}.\n\n` +
+        report +
+        cleanupNote,
+      metadata: successMetadata,
     }
   },
 })

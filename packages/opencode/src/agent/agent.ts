@@ -153,10 +153,24 @@ export namespace Agent {
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
-            // Write tools — orchestrator coordinates, never implements
-            edit: "deny",
-            write: "deny",
-            multiedit: "deny",
+            // Write tools — orchestrator coordinates, never implements source
+            // files. Narrow allow for plan + story files so the orchestrator
+            // can write/update PLAN.md and stories when no planner ran.
+            edit: {
+              "*": "deny",
+              [path.join(".opencode", "plans", "*.md")]: "allow",
+              [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
+            },
+            write: {
+              "*": "deny",
+              [path.join(".opencode", "plans", "*.md")]: "allow",
+              [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
+            },
+            multiedit: {
+              "*": "deny",
+              [path.join(".opencode", "plans", "*.md")]: "allow",
+              [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
+            },
             apply_patch: "deny",
             notebookedit: "deny",
             // Bash limited to read-only verification commands

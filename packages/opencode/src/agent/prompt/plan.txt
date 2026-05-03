@@ -179,6 +179,26 @@ Rules:
 - One task per checkbox line. Phases are groups of tasks that can run together or in dependency order within a coordinated stage.
 - The orchestrator will mark `[x]` (done) or `[!]` (blocked) on these checkboxes — leave them as `[ ]` here.
 
+### Decided/Open synchronization rule
+
+When the user answers a question that was in `## Open`:
+1. Add the resolved decision to `## Decided` (with brief rationale if needed).
+2. **REMOVE the original question from `## Open`.** Do NOT leave it there.
+3. Both sections must reflect the current state of the plan, not its history.
+
+A stale `## Open` confuses downstream agents — they may re-ask questions
+the user already answered, or hesitate to act on a Decided value because
+the same topic still appears as Open. After every Open→Decided promotion,
+edit both sections in the same Edit pass.
+
+Example flow:
+- Before answer: `## Open` has "What's the default rate limit?"
+- User answers: "Make it fully configurable, no default"
+- After answer:
+  - `## Decided` gains: "Rate limit is fully configurable by admin (no hardcoded default)"
+  - `## Open` no longer mentions the rate limit default — line removed entirely
+- If `## Open` would become empty, write a single line: `— (none)`
+
 ### File 2..N — `.opencode/plans/stories/T<NN>-<slug>.md`
 
 Write one story file per task. Use this exact format:

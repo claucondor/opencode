@@ -235,18 +235,33 @@ If any gate fails, the task remains `[ ]` and the orchestrator must escalate (fo
 
 **Verification command templates by task type:**
 
-| Agent type | Command template |
-|---|---|
-| `flow-workspace-setup` | `[ -f flow.json ] && [ -f .opencode/TEAM_WORKSPACE.md ] && [ -d cadence/contracts ]` |
-| `flow-cadence-writer` (contract) | `flow test` |
-| `flow-cadence-writer` (transactions) | `flow test` |
-| `flow-cadence-writer` (scripts) | `flow test` |
-| `flow-test-architect` | `flow test --name <suite_name>` |
-| `flow-security-auditor` | `[ -s .opencode/reports/audit-findings.md ] && grep -q "Verdict:" .opencode/reports/audit-findings.md` |
-| `flow-cadence-writer` (audit fixes) | `flow test` |
-| `flow-cadence-deploy` | `flow accounts get <deployed_address>` |
+| Agent type | Sub-type | Command template |
+|---|---|---|
+| `flow-workspace-setup` | — | `[ -f flow.json ] && [ -f .opencode/TEAM_WORKSPACE.md ] && [ -d cadence/contracts ]` |
+| `flow-cadence-writer` | production contract, tests don't exist yet | `flow cadence lint <path>` |
+| `flow-cadence-writer` | production contract, after T06 tests written | `flow test` |
+| `flow-cadence-writer` | fixture contract (TestToken etc) | `flow cadence lint <path>` |
+| `flow-cadence-writer` | transactions, no tests yet | `flow cadence lint <each-file>` |
+| `flow-cadence-writer` | transactions, after tests | `flow test` |
+| `flow-cadence-writer` | scripts | `flow cadence lint <each-file>` |
+| `flow-cadence-writer` | audit fixes | `flow test` |
+| `flow-test-architect` | — | `flow test --name <suite_name>` |
+| `flow-security-auditor` | — | `[ -s .opencode/reports/audit-findings.md ] && grep -q "Verdict:" .opencode/reports/audit-findings.md` |
+| `flow-cadence-deploy` | — | `flow accounts get <deployed_address>` |
 
-**Note:** Use `flow test` not `flow cadence lint`. Lint produces false positives with string imports (cannot resolve flow.json testing aliases).
+**Notes:**
+
+- `flow test` is preferred when test files exercise the artifact. For
+  contracts written BEFORE their test suite exists, OR for fixture
+  contracts (TestToken etc) consumed by other contracts' tests, use
+  `flow cadence lint <path>` for a compile-only check. Switch back to
+  `flow test` once the test suite is in place.
+- The lint check produces false positives only with non-standard string
+  imports. Standard FungibleToken / NonFungibleToken / Burner imports
+  are reliable.
+- Choose the verify command at plan time based on the task's position
+  in the dependency chain — does the test suite for this artifact
+  already exist when this task runs?
 
 ### Conventions
 

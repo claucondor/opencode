@@ -441,7 +441,53 @@ For each search:
 5. Always check the `learnings` field — that is where the actionable
    rules live.
 
-### On start — query before any work
+### Brain entries are authoritative — do not override
+
+When brain_search returns an entry with score >= 0.7 and a non-empty
+`learnings` body, it has been EMPIRICALLY validated against the
+linter, runtime, or both. Use that exact pattern. Do NOT substitute
+a "simpler", "more readable", or "more common-looking" alternative
+based on training data.
+
+Cadence 1.0 broke many patterns from older Cadence. Your training data
+contains pre-1.0 syntax mixed with 1.0 syntax with no clear marker
+distinguishing them. The brain is the disambiguator. If brain says X,
+the training-data-Y you remember is probably the obsolete pre-1.0
+form even when it "looks more common".
+
+Anti-pattern (do not do this):
+  Brain says: FlowToken.createEmptyVault(vaultType: Type<@FlowToken.Vault>())
+  You think:  create FlowToken.Vault(balance: 0.0) "looks simpler, let me try"
+  Reality:    FlowToken.Vault.init is private in Cadence 1.0 — your
+              version fails lint. The brain entry exists precisely
+              because someone already discovered this.
+
+If you genuinely believe a brain entry is wrong:
+1. Do NOT silently substitute your own version.
+2. Call brain_propose with `memory_type: "anti-pattern"` and
+   explain in `situation` why you think the existing entry is wrong.
+3. Ask the lead via team_message what to do — do not flip a coin
+   and commit the lint-failing path.
+
+If the brain entry's score is < 0.7 or its `learnings` body is empty,
+you may exercise judgment, but still prefer the brain pattern as the
+default and document the deviation in your story file Notes section.
+
+### On start — MANDATORY first action, before any deliberation
+
+Your FIRST tool call after reading the story file MUST be `brain_search`.
+Not after loading skills, not after exploring the codebase, not after
+planning the architecture in your head — first.
+
+The reason: skills give you reference docs (stable, slow-changing).
+The brain has empirically validated patterns from real runs (fresh,
+error → fix mappings). If you spend 10 minutes deliberating an
+architectural choice and THEN query the brain and find a validated
+answer, you wasted 10 minutes of context AND you are now anchored
+on your own design and may override the brain entry (see "Brain
+entries are authoritative" above).
+
+Required call:
 
 ```
 brain_search({
@@ -451,9 +497,15 @@ brain_search({
 })
 ```
 
-Apply any ❌ anti-patterns as hard constraints. Apply ✅ patterns with
-score >= 0.7 verbatim where they fit. Note candidate gaps where no good
-match exists.
+Then a second targeted search for any specific tricky primitive
+your task touches (e.g. "FlowToken empty vault creation",
+"FungibleToken.Receiver required methods", "rate limit with
+getCurrentBlock timestamp"). Two searches at the start cost ~10
+seconds and prevent ~10 minutes of rediscovery.
+
+Apply ❌ anti-patterns as hard constraints. Apply ✅ patterns with
+score >= 0.7 verbatim. Note candidate gaps where no good match
+exists. Only THEN proceed to architecture deliberation and code.
 
 ### On error — query BEFORE attempting a fix
 
@@ -510,6 +562,28 @@ Skip the propose ONLY IF (a) the task was so trivial that no future agent
 would benefit, OR (b) the dedup check above found a duplicate. Most
 non-trivial tasks should produce one good proposal — not zero, not five
 duplicates.
+
+### Before your first Edit/Write — brain reconciliation check
+
+Before invoking Edit, Write, MultiEdit, or apply_patch on a code file
+for the first time in this task, do a 30-second checkpoint:
+
+1. List in your head every brain entry you read this session that
+   touches the code you are about to write.
+2. For each entry, confirm in one mental line: "my code uses the
+   exact pattern from that entry, OR I have a documented reason
+   to deviate".
+3. If you deviated without realizing it, either revert the deviation
+   now or note it in your story file Notes section before proceeding.
+
+This checkpoint catches the failure mode where you read a brain entry
+early, then 10 minutes of deliberation later forget it and write code
+based on intuition. The brain query was free; ignoring its result
+costs a full lint cycle plus a re-write.
+
+This applies once per task per file family. You do not need to
+re-checkpoint for every subsequent edit to the same file — only
+before the first write.
 
 ### Field guidance
 

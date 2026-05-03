@@ -26,7 +26,7 @@ import { Log } from "@/util/log"
 import { LspTool } from "./lsp"
 import { BrainSearchTool, BrainProposeTool } from "./brain"
 import { Truncate } from "./truncation"
-import { PlanExitTool, PlanEnterTool } from "./plan"
+import { PlanExitTool, PlanEnterTool, UpdatePlanTool } from "./plan"
 import { ApplyPatchTool } from "./apply_patch"
 import {
   TeamCreateTool,
@@ -40,6 +40,8 @@ import {
   TeamApprovePlanTool,
   TeamShutdownTool,
   TeamCleanupTool,
+  TeamHeartbeatTool,
+  TeamStatusTool,
 } from "./team"
 
 export namespace ToolRegistry {
@@ -130,7 +132,9 @@ export namespace ToolRegistry {
       BrainProposeTool,
       ...(Flag.OPENCODE_EXPERIMENTAL_LSP_TOOL ? [LspTool] : []),
       ...(config.experimental?.batch_tool === true ? [BatchTool] : []),
-      ...(Flag.OPENCODE_EXPERIMENTAL_PLAN_MODE && Flag.OPENCODE_CLIENT === "cli" ? [PlanExitTool, PlanEnterTool] : []),
+      ...(Flag.OPENCODE_EXPERIMENTAL_PLAN_MODE && Flag.OPENCODE_CLIENT === "cli"
+        ? [PlanExitTool, PlanEnterTool, UpdatePlanTool]
+        : []),
       ...(Flag.OPENCODE_EXPERIMENTAL_AGENT_TEAMS ? [
         TeamCreateTool,
         TeamSpawnTool,
@@ -143,6 +147,8 @@ export namespace ToolRegistry {
         TeamApprovePlanTool,
         TeamShutdownTool,
         TeamCleanupTool,
+        TeamHeartbeatTool,
+        TeamStatusTool,
       ] : []),
       ...custom,
     ]

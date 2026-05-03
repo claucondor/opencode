@@ -23,6 +23,13 @@ const SafeName = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "Must be lowercase alphanumeric with hyphens, 1-64 chars")
 
+export const TeamMemberCurrentActivitySchema = z.object({
+  text: z.string(),
+  startedAtMs: z.number(),
+  expectedDoneAtMs: z.number(),
+})
+export type TeamMemberCurrentActivity = z.infer<typeof TeamMemberCurrentActivitySchema>
+
 export const TeamMemberSchema = z.object({
   name: SafeName,
   sessionID: z.string(),
@@ -33,6 +40,12 @@ export const TeamMemberSchema = z.object({
   /** Model this teammate is using, in "providerID/modelID" format. */
   model: z.string().optional(),
   planApproval: z.enum(["none", "pending", "approved", "rejected"]).optional(),
+  /**
+   * Heartbeat — the teammate's current declared long operation.
+   * Set via Team.setActivity (the team_heartbeat tool); auto-cleared on
+   * transitions to ready / shutdown / error.
+   */
+  currentActivity: TeamMemberCurrentActivitySchema.optional(),
 })
 export type TeamMember = z.infer<typeof TeamMemberSchema>
 

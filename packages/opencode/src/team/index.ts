@@ -14,6 +14,7 @@ import {
   TeamTaskSchema,
   type TeamInfo,
   type TeamMember,
+  type TeamMemberCurrentActivity,
   type TeamTask,
   type MemberStatus,
   type ExecutionStatus as ExecutionStatusType,
@@ -26,8 +27,12 @@ export {
   TeamTaskSchema,
   type TeamInfo,
   type TeamMember,
+  type TeamMemberCurrentActivity,
   type TeamTask,
 } from "./events"
+
+/** Member statuses that auto-clear an active heartbeat — work is no longer in flight. */
+const ACTIVITY_CLEARING_STATUSES = new Set<MemberStatus>(["ready", "shutdown", "error"])
 
 /** Write tools that are denied during plan-approval or delegate mode */
 export const WRITE_TOOLS = ["bash", "write", "edit", "multiedit", "apply_patch"] as const
@@ -421,6 +426,10 @@ export namespace Team {
         if (!options?.force && !canTransition(from, status, MEMBER_TRANSITIONS)) return
         if (from === status) return
         member.status = status
+        // Auto-clear stale heartbeat when the teammate is no longer in flight.
+        if (ACTIVITY_CLEARING_STATUSES.has(status)) {
+          member.currentActivity = undefined
+        }
         changed = true
       })
     } catch {
@@ -429,6 +438,47 @@ export namespace Team {
     if (!changed) return false
     await Bus.publish(TeamEvent.MemberStatusChanged, { teamName, memberName, status })
     return true
+  }
+
+  /**
+   * Record a teammate's current long-running activity (heartbeat).
+   * Called by the team_heartbeat tool; persisted on the member record so
+   * the orchestrator (and TUI) can show ETA and avoid premature status checks.
+   */
+  export async function setActivity(
+    teamName: string,
+    memberName: string,
+    activity: TeamMemberCurrentActivity,
+  ): Promise<boolean> {
+    let changed = false
+    try {
+      await Storage.update<TeamInfo>(configKey(teamName), (draft) => {
+        const member = draft.members.find((m) => m.name === memberName)
+        if (!member) return
+        member.currentActivity = activity
+        changed = true
+      })
+    } catch {
+      return false
+    }
+    return changed
+  }
+
+  /** Clear the heartbeat — mirrors the auto-clear that fires on terminal transitions. */
+  export async function clearActivity(teamName: string, memberName: string): Promise<boolean> {
+    let changed = false
+    try {
+      await Storage.update<TeamInfo>(configKey(teamName), (draft) => {
+        const member = draft.members.find((m) => m.name === memberName)
+        if (!member) return
+        if (member.currentActivity === undefined) return
+        member.currentActivity = undefined
+        changed = true
+      })
+    } catch {
+      return false
+    }
+    return changed
   }
 
   export async function transitionExecutionStatus(

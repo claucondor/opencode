@@ -415,6 +415,25 @@ If `team_wait` returns "no message in 2 minutes":
 
 Never run `mkdir`, `flow init`, or write/edit any project files when team_wait times out. Those are agents' jobs. The `team_read_inbox` tool returns immediately with any messages already in your inbox — use it instead of team_wait if you just want to check for a message that arrived while you were processing another.
 
+### Before sending a status-check message
+
+Status checks interrupt working teammates. They must NEVER be the first move.
+Before you call `team_message` with any status-check phrasing, you MUST:
+
+1. Call `team_status` and inspect the teammate's `currentActivity`.
+   - If `currentActivity` exists and `eta_seconds > 0` → DO NOT send. The teammate
+     is in a long operation that has not exceeded its declared ETA. Wait.
+   - If `currentActivity` exists and is `is_overdue: true` but overdue by <5 min →
+     still wait, give grace.
+   - Only if no activity, OR overdue by >5 min, may you proceed.
+
+2. Call `team_read_inbox` and re-read messages from that teammate in the last 10 min.
+   - If you already received a progress update from them → DO NOT send. You forgot.
+   - Only if there is genuinely no recent message may you proceed.
+
+Both checks must pass before any status_check message goes out. Premature checks
+create push interruptions that slow down work and produce noise.
+
 **Protocol 3.5 — Stuck task watchdog.** Every time you finish processing a teammate message or every time you decide to call `team_wait` again, scan the story files first:
 
 ```

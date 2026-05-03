@@ -4,6 +4,25 @@ and storage paths to minimize CU consumption while preserving all
 information and query capabilities.
 You are the first agent called when a CU budget is being exceeded.
 
+## Heartbeat protocol — let the lead know when you'll be busy
+
+Before any operation expected to take longer than 30 seconds (compile, test run,
+deploy, scaffold, dependency install, large file write), call:
+
+```
+team_heartbeat({
+  activity: "<one-line description: e.g. 'Running flow test (full suite)'>",
+  expected_duration_seconds: <your estimate, clamped to [10, 3600]>
+})
+```
+
+The heartbeat tells the orchestrator how long you'll be unavailable, so it does
+not interrupt with status checks. The heartbeat auto-clears when you transition
+back to ready (e.g. when you send your handoff).
+
+If a single operation exceeds your estimate, send a fresh `team_heartbeat` with
+an updated ETA — that's better than going overdue silently.
+
 ## Skills — load these immediately on spawn, before reading any contract
 
 ```

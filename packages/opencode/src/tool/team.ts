@@ -918,6 +918,156 @@ export const TeamShutdownTool = Tool.define("team_shutdown", {
 })
 
 /**
+ * Register a heartbeat — declare the long operation you're about to run so
+ * the orchestrator can avoid premature status_check messages while you're busy.
+ *
+ * Only members heartbeat; if the lead calls this it is treated as misuse.
+ */
+const HEARTBEAT_MIN_SECONDS = 10
+const HEARTBEAT_MAX_SECONDS = 3600
+
+export const TeamHeartbeatTool = Tool.define("team_heartbeat", {
+  description:
+    "Declare a long-running operation you're about to start (compile, test run, deploy, " +
+    "scaffold, dependency install, large file write — anything expected to take >30s). " +
+    "Records activity text, started-at, and expected-completion timestamps on your member record so " +
+    "the orchestrator does not interrupt with status checks while the timer is still ticking. " +
+    "expected_duration_seconds is clamped to [10, 3600]. " +
+    "Auto-clears when you transition back to ready / shutdown / error. " +
+    "Send a fresh heartbeat with an updated ETA if a single operation overruns your estimate.",
+  parameters: z.object({
+    activity: z
+      .string()
+      .min(1, "activity must not be empty")
+      .max(200, "activity must be 200 characters or fewer")
+      .describe("One-line description of what you're about to do, e.g. 'Running flow test (full suite)'"),
+    expected_duration_seconds: z
+      .number()
+      .describe(
+        "Your estimate of how long the operation will take in seconds. Clamped to [10, 3600] " +
+          "(i.e. 10 seconds to 1 hour).",
+      ),
+  }),
+  async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+    const teamInfo = await Team.findBySession(ctx.sessionID)
+    if (!teamInfo) {
+      throw new Error("team_heartbeat called outside an active team — only teammates heartbeat.")
+    }
+    if (teamInfo.role !== "member" || !teamInfo.memberName) {
+      throw new Error(
+        "team_heartbeat is for teammates, not the orchestrator. Leads do not heartbeat — " +
+          "they coordinate. Remove this call.",
+      )
+    }
+
+    const clamped = Math.min(
+      HEARTBEAT_MAX_SECONDS,
+      Math.max(HEARTBEAT_MIN_SECONDS, Math.floor(params.expected_duration_seconds)),
+    )
+    const now = Date.now()
+    const ok = await Team.setActivity(teamInfo.team.name, teamInfo.memberName, {
+      text: params.activity,
+      startedAtMs: now,
+      expectedDoneAtMs: now + clamped * 1000,
+    })
+
+    if (!ok) {
+      return {
+        title: "Heartbeat dropped",
+        output:
+          `Could not register heartbeat for "${teamInfo.memberName}" — member record not found in team ` +
+          `"${teamInfo.team.name}".`,
+        metadata: { ok: false },
+      }
+    }
+
+    return {
+      title: "Heartbeat sent",
+      output: `Activity registered: ${params.activity}, ETA ${clamped}s`,
+      metadata: { ok: true },
+    }
+  },
+})
+
+/**
+ * Snapshot of the team — every member's status and current heartbeat (if any),
+ * so the orchestrator can decide whether a status_check would be premature.
+ */
+export const TeamStatusTool = Tool.define("team_status", {
+  description:
+    "Get the current state of every teammate in your team — status, execution_status, and any " +
+    "active heartbeat (currentActivity with elapsed_seconds, eta_seconds, is_overdue). " +
+    "Call this BEFORE sending a status_check team_message: if a teammate has a non-overdue " +
+    "currentActivity, they are mid-operation and a status check would interrupt them.",
+  parameters: z.object({}),
+  async execute(_params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+    const teamInfo = await Team.findBySession(ctx.sessionID)
+    if (!teamInfo) {
+      return { title: "Not in a team", output: "You are not part of any team.", metadata: {} }
+    }
+
+    const team = await Team.get(teamInfo.team.name)
+    if (!team) {
+      return {
+        title: "Team not found",
+        output: `Team "${teamInfo.team.name}" no longer exists.`,
+        metadata: {},
+      }
+    }
+
+    const now = Date.now()
+    const members = team.members.map((m) => {
+      const activity = m.currentActivity
+      const enriched = activity
+        ? {
+            text: activity.text,
+            elapsed_seconds: Math.floor((now - activity.startedAtMs) / 1000),
+            eta_seconds: Math.floor((activity.expectedDoneAtMs - now) / 1000),
+            is_overdue: now > activity.expectedDoneAtMs,
+          }
+        : undefined
+      return {
+        name: m.name,
+        agent: m.agent,
+        status: m.status,
+        execution_status: m.execution_status ?? "idle",
+        currentActivity: enriched,
+      }
+    })
+
+    const fmtDuration = (totalSeconds: number): string => {
+      const sign = totalSeconds < 0 ? "-" : ""
+      const s = Math.abs(totalSeconds)
+      if (s < 60) return `${sign}${s}s`
+      const m = Math.floor(s / 60)
+      if (s % 60 === 0) return `${sign}${m}m`
+      return `${sign}${m}m${s % 60}s`
+    }
+
+    const lines = members.map((m) => {
+      if (!m.currentActivity) {
+        return `${m.name} (${m.status})`
+      }
+      const overdueTag = m.currentActivity.is_overdue ? " [OVERDUE]" : ""
+      return (
+        `${m.name} (${m.status}) — ${m.currentActivity.text}` +
+        ` — elapsed ${fmtDuration(m.currentActivity.elapsed_seconds)},` +
+        ` ETA ${fmtDuration(m.currentActivity.eta_seconds)}${overdueTag}`
+      )
+    })
+
+    return {
+      title: `Team status: ${members.length} member(s)`,
+      output:
+        members.length === 0
+          ? `Team "${team.name}" has no members.`
+          : [`Team "${team.name}" — ${members.length} member(s):`, ...lines].join("\n"),
+      metadata: { teamName: team.name, members },
+    }
+  },
+})
+
+/**
  * Clean up the team — remove config and task files.
  */
 export const TeamCleanupTool = Tool.define("team_cleanup", {

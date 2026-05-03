@@ -399,6 +399,18 @@ export namespace Team {
     if (lower === "lead") throw new Error(`Name "lead" is reserved and cannot be used for a teammate.`)
 
     await Storage.update<TeamInfo>(configKey(teamName), (draft) => {
+      // Slot reuse: if the existing member with this name is fully shut down,
+      // remove the stale record so the slot is treated as free. This avoids
+      // the dead-end where the orchestrator shuts down `writer` and then
+      // cannot re-spawn `writer` for the next task because the whitelist
+      // only allows writer/writer2/writer3 and team_cleanup is rejected
+      // mid-run when other tasks are still pending.
+      const staleIndex = draft.members.findIndex(
+        (m) => m.name.toLowerCase() === lower && m.status === "shutdown",
+      )
+      if (staleIndex !== -1) {
+        draft.members.splice(staleIndex, 1)
+      }
       if (draft.members.some((m) => m.name.toLowerCase() === lower))
         throw new Error(`Teammate "${member.name}" already exists in team "${teamName}" (case-insensitive)`)
       if (draft.members.some((m) => m.sessionID === member.sessionID))

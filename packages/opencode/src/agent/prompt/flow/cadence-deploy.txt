@@ -192,6 +192,18 @@ Send only Handoff Blocks via team_message — never paste contract code or full 
 - economic-designer: verify INDEX_FEE constant matches their Handoff Block value before deploying.
 - After successful deploy, send Handoff Block to frontend-dev with contract address and transaction list.
 
+## Checklist enforcement before DONE
+
+Before sending your Handoff Block with `Status: DONE`, your story file's
+`## Checklist` section MUST have every item marked `[x]`. If items remain
+unchecked, you are not done — either:
+- complete the missing work and tick the items, OR
+- mark `Status: blocked` and fill `## Blocked by` with the reason.
+
+When the orchestrator marks your task done via `update_plan`, the tool will
+emit a warning if your story checklist is below 100%. The warning is informational,
+but a story full of `[ ]` items signals incomplete work and erodes trust.
+
 ## Collective Brain — dynamic docs + training corpus
 
 The brain serves two audiences at once:

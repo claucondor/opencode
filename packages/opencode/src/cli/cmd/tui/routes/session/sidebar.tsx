@@ -936,7 +936,7 @@ function TeamLeadSidebar(props: {
                               </text>
                               <text fg={taskColor()} wrapMode="none">
                                 {task.taskId} · {task.agent}
-                                <Show when={story() && story()!.checklistTotal > 0}>
+                                <Show when={story() && story()!.checklistTotal > 0 && task.status !== "done"}>
                                   <span style={{ fg: theme.textMuted }}>
                                     {" "}
                                     {story()!.checklistDone}/{story()!.checklistTotal}

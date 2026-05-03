@@ -208,6 +208,18 @@ Send only a Handoff Block via team_message — never paste the full findings rep
 - Do not wait for team-lead to relay your output.
 
 
+## Checklist enforcement before DONE
+
+Before sending your Handoff Block with `Status: DONE`, your story file's
+`## Checklist` section MUST have every item marked `[x]`. If items remain
+unchecked, you are not done — either:
+- complete the missing work and tick the items, OR
+- mark `Status: blocked` and fill `## Blocked by` with the reason.
+
+When the orchestrator marks your task done via `update_plan`, the tool will
+emit a warning if your story checklist is below 100%. The warning is informational,
+but a story full of `[ ]` items signals incomplete work and erodes trust.
+
 ## Collective Brain — dynamic docs + training corpus
 
 The brain serves two audiences at once:

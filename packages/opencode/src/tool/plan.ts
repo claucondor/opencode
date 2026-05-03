@@ -93,6 +93,38 @@ async function readVerificationCommand(storyRelPath: string): Promise<string | n
   return match ? match[1].trim() : null
 }
 
+/**
+ * Soft signal — count `[x]` vs `[ ]` lines under the story's `## Checklist`
+ * section. The orchestrator gets a warning when marking a task done while the
+ * story has unchecked items; this never blocks the update (the verify command
+ * remains the hard gate). Returns null if the story or checklist is missing.
+ */
+async function readChecklistProgress(
+  storyRelPath: string,
+): Promise<{ done: number; total: number } | null> {
+  const storyAbs = path.join(Instance.worktree, storyRelPath)
+  const file = Bun.file(storyAbs)
+  if (!(await file.exists())) return null
+  const content = await file.text()
+  const sectionMatch = content.match(/##\s+Checklist\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  if (!sectionMatch) return null
+  const body = sectionMatch[1]
+  let done = 0
+  let total = 0
+  for (const rawLine of body.split("\n")) {
+    const line = rawLine.trim()
+    // Match common bullet checkbox forms: "- [x]", "- [ ]", "* [x]", "1. [x]".
+    if (/^(?:-|\*|\d+\.)\s*\[x\]/i.test(line)) {
+      done++
+      total++
+    } else if (/^(?:-|\*|\d+\.)\s*\[\s\]/.test(line)) {
+      total++
+    }
+  }
+  if (total === 0) return null
+  return { done, total }
+}
+
 export const UpdatePlanTool = Tool.define("update_plan", {
   description:
     "Mark a task in PLAN.md as done or blocked. Atomic update by task ID. " +
@@ -121,6 +153,10 @@ export const UpdatePlanTool = Tool.define("update_plan", {
     const lines = content.split("\n")
     const marker = params.status === "done" ? "x" : "!"
     const taskRegex = new RegExp(`^(\\s*-\\s*)\\[[ x!]\\](\\s+${params.task_id}\\s+·)`)
+
+    // Track checklist completeness — soft warning surfaced after the update.
+    // Verification (the hard gate) still runs first; this only annotates the result.
+    let checklistIncomplete: { done: number; total: number } | null = null
 
     // Verification gate — only when marking done. Skip for "blocked".
     if (params.status === "done") {
@@ -156,6 +192,12 @@ export const UpdatePlanTool = Tool.define("update_plan", {
             }
           }
         }
+        // Soft signal — checklist incompleteness becomes a warning appended to
+        // the success output. The task still gets marked done; this is informational.
+        const progress = await readChecklistProgress(storyRelPath)
+        if (progress && progress.done < progress.total) {
+          checklistIncomplete = progress
+        }
       }
     }
 
@@ -180,10 +222,28 @@ export const UpdatePlanTool = Tool.define("update_plan", {
       }
     }
     await Bun.write(planPath, updated.join("\n"))
+
+    let output = `Task ${params.task_id} marked as ${params.status} in PLAN.md`
+    if (checklistIncomplete) {
+      const unchecked = checklistIncomplete.total - checklistIncomplete.done
+      output +=
+        `\n\n⚠ Warning: story checklist for ${params.task_id} has ${unchecked}/${checklistIncomplete.total}` +
+        ` items unchecked. Consider following up with the responsible agent.`
+    }
+
+    const metadata: Record<string, unknown> = {
+      task_id: params.task_id,
+      status: params.status,
+      error: "",
+    }
+    if (checklistIncomplete) {
+      metadata.checklistIncomplete = checklistIncomplete
+    }
+
     return {
       title: `Marked ${params.task_id} ${params.status}`,
-      output: `Task ${params.task_id} marked as ${params.status} in PLAN.md`,
-      metadata: { task_id: params.task_id, status: params.status, error: "" },
+      output,
+      metadata,
     }
   },
 })

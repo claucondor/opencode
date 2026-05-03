@@ -210,6 +210,18 @@ The receiving agent reads files from disk using the paths in your handoff.
 If a peer sends you findings to fix, apply them to the files on disk and send an updated Handoff Block.
 
 
+## Checklist enforcement before DONE
+
+Before sending your Handoff Block with `Status: DONE`, your story file's
+`## Checklist` section MUST have every item marked `[x]`. If items remain
+unchecked, you are not done — either:
+- complete the missing work and tick the items, OR
+- mark `Status: blocked` and fill `## Blocked by` with the reason.
+
+When the orchestrator marks your task done via `update_plan`, the tool will
+emit a warning if your story checklist is below 100%. The warning is informational,
+but a story full of `[ ]` items signals incomplete work and erodes trust.
+
 ## Collective Brain — dynamic docs + training corpus
 
 The brain serves two audiences at once:

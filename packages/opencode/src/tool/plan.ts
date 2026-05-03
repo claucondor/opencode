@@ -94,6 +94,43 @@ async function readVerificationCommand(storyRelPath: string): Promise<string | n
 }
 
 /**
+ * Parse the `Timeout: <seconds>` field from the story's `## Verification`
+ * section. Returns the timeout in milliseconds. Defaults to 120 seconds
+ * when the field is missing or unparseable.
+ */
+async function readVerificationTimeoutMs(storyRelPath: string): Promise<number> {
+  const storyAbs = path.join(Instance.worktree, storyRelPath)
+  const file = Bun.file(storyAbs)
+  if (!(await file.exists())) return 120_000
+  const content = await file.text()
+  const match = content.match(/##\s+Verification[\s\S]*?Timeout:\s*(\d+)/m)
+  if (!match) return 120_000
+  const seconds = parseInt(match[1], 10)
+  if (!Number.isFinite(seconds) || seconds <= 0) return 120_000
+  return seconds * 1000
+}
+
+/**
+ * Parse `## Output files` bullet list from the story file. Returns the list
+ * of relative file paths (whatever the story declared). Returns an empty
+ * array when the section is missing.
+ */
+async function readOutputFiles(storyRelPath: string): Promise<string[]> {
+  const storyAbs = path.join(Instance.worktree, storyRelPath)
+  const file = Bun.file(storyAbs)
+  if (!(await file.exists())) return []
+  const content = await file.text()
+  const sectionMatch = content.match(/##\s+Output files\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  if (!sectionMatch) return []
+  const out: string[] = []
+  for (const rawLine of sectionMatch[1].split("\n")) {
+    const m = rawLine.match(/^\s*-\s+(.+?)\s*$/)
+    if (m) out.push(m[1].trim())
+  }
+  return out
+}
+
+/**
  * Hard gate — count `[x]` vs `[ ]` lines under the story's `## Checklist`
  * section. update_plan refuses to mark a task done while the story has
  * unchecked items. Returns null if the story or checklist is missing.
@@ -161,10 +198,12 @@ export const UpdatePlanTool = Tool.define("update_plan", {
         const storyRelPath = path.join(".opencode", "plans", storyMatch[1])
         const verifyCmd = await readVerificationCommand(storyRelPath)
         if (verifyCmd) {
+          const timeoutMs = await readVerificationTimeoutMs(storyRelPath)
           const proc = Bun.spawn(["bash", "-c", verifyCmd], {
             cwd: Instance.worktree,
             stdout: "pipe",
             stderr: "pipe",
+            timeout: timeoutMs,
           })
           const stdout = await new Response(proc.stdout).text()
           const stderr = await new Response(proc.stderr).text()
@@ -209,6 +248,54 @@ export const UpdatePlanTool = Tool.define("update_plan", {
               done: progress.done,
               total: progress.total,
             },
+          }
+        }
+        // Test-stub detection — for any output file ending in `_test.cdc`,
+        // refuse if it contains `Test.assert(true)` stubs or no test
+        // functions. The verification command (`flow test`) cannot tell
+        // these apart from real tests.
+        const outputFiles = await readOutputFiles(storyRelPath)
+        const testFiles = outputFiles.filter((f) => f.endsWith("_test.cdc"))
+        for (const file of testFiles) {
+          const filePath = path.join(Instance.worktree, file)
+          const testFile = Bun.file(filePath)
+          if (!(await testFile.exists())) continue
+          const testContent = await testFile.text()
+          const stubs = testContent.match(/Test\.assert\(\s*true\s*\)/g) || []
+          const realTestFns = (testContent.match(/access\(all\)\s+fun\s+test_/g) || []).length
+          if (stubs.length > 0) {
+            return {
+              title: `Cannot mark ${params.task_id} done — ${stubs.length} test stub(s) detected`,
+              output:
+                `${file} contains ${stubs.length} occurrences of Test.assert(true).\n\n` +
+                `These pass exit-code verification but exercise no contract behavior. ` +
+                `Real assertions required (Test.assertEqual, Test.expect, Test.expectFailure, etc.).\n\n` +
+                `Either:\n` +
+                `  1. Get the test architect to write real assertions, OR\n` +
+                `  2. Mark blocked: update_plan(task_id, "blocked", note: "test framework limitation: ...").`,
+              metadata: {
+                task_id: params.task_id,
+                status: params.status,
+                error: "test_stubs_detected",
+                stubs: stubs.length,
+                file,
+              },
+            }
+          }
+          if (realTestFns === 0) {
+            return {
+              title: `Cannot mark ${params.task_id} done — no test functions`,
+              output:
+                `${file} contains no functions matching 'access(all) fun test_*'.\n` +
+                `A test file must declare at least one test function. ` +
+                `Mark blocked if the test framework cannot support what's being tested.`,
+              metadata: {
+                task_id: params.task_id,
+                status: params.status,
+                error: "no_tests",
+                file,
+              },
+            }
           }
         }
       }

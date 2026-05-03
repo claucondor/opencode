@@ -199,9 +199,8 @@ Write one story file per task. Use this exact format:
 ## Output files
 
 ## Verification
-Command: <bash command>
-Pass condition: <how to interpret success>
-Timeout: <seconds>
+Command: <executable bash one-liner — must exit 0 to pass>
+Timeout: <seconds, optional, default 120>
 
 ## Notes
 
@@ -223,25 +222,29 @@ Every story MUST include a `## Verification` section with:
 
 ```
 ## Verification
-Command: <bash command>
-Pass condition: <how to interpret success>
-Timeout: <seconds>
+Command: <executable bash one-liner — must exit 0 to pass>
+Timeout: <seconds, optional, default 120>
 ```
 
-The `update_plan` tool will execute this command before marking the task `[x]`. If the command exits non-zero, the task remains `[ ]` and the orchestrator must escalate.
+The `update_plan` tool will execute this command before marking the task `[x]`. The command must exit 0. `update_plan` additionally enforces:
 
-**Verification commands by task type:**
+- **Checklist gate** — refuses to mark done if the story's `## Checklist` has any `[ ]` items.
+- **Test stub detection** — for output files ending in `_test.cdc`, refuses if the file contains `Test.assert(true)` stubs or no `access(all) fun test_*` functions.
 
-| Agent type | Command template | Pass condition |
-|---|---|---|
-| `flow-workspace-setup` | `[ -f flow.json ] && [ -f .opencode/TEAM_WORKSPACE.md ] && [ -d cadence/contracts ]` | exit 0 |
-| `flow-cadence-writer` (contract) | `flow test` | exit 0, all PASS, no panic |
-| `flow-cadence-writer` (transactions) | `flow test` | exit 0 (deploys verify tx syntax via test framework) |
-| `flow-cadence-writer` (scripts) | `flow test` | exit 0 |
-| `flow-test-architect` | `flow test --name <suite_name>` | exit 0, all tests PASS |
-| `flow-security-auditor` | `[ -s .opencode/reports/audit-findings.md ] && grep -q "Verdict:" .opencode/reports/audit-findings.md` | exit 0 |
-| `flow-cadence-writer` (audit fixes) | `flow test` | exit 0 |
-| `flow-cadence-deploy` | `flow accounts get <deployed_address>` | contract listed in output |
+If any gate fails, the task remains `[ ]` and the orchestrator must escalate (forward the failure to the responsible agent or mark blocked).
+
+**Verification command templates by task type:**
+
+| Agent type | Command template |
+|---|---|
+| `flow-workspace-setup` | `[ -f flow.json ] && [ -f .opencode/TEAM_WORKSPACE.md ] && [ -d cadence/contracts ]` |
+| `flow-cadence-writer` (contract) | `flow test` |
+| `flow-cadence-writer` (transactions) | `flow test` |
+| `flow-cadence-writer` (scripts) | `flow test` |
+| `flow-test-architect` | `flow test --name <suite_name>` |
+| `flow-security-auditor` | `[ -s .opencode/reports/audit-findings.md ] && grep -q "Verdict:" .opencode/reports/audit-findings.md` |
+| `flow-cadence-writer` (audit fixes) | `flow test` |
+| `flow-cadence-deploy` | `flow accounts get <deployed_address>` |
 
 **Note:** Use `flow test` not `flow cadence lint`. Lint produces false positives with string imports (cannot resolve flow.json testing aliases).
 

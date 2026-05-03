@@ -772,26 +772,58 @@ Agents running in parallel must not write to the same files:
 | `flow-test-architect` | CDC + Go/overflow test suites, runs `flow test` | Audit, deploy, write contracts |
 | `flow-frontend-dev` | React UI with @onflow/react-sdk | Write Cadence, deploy, modify flow.json |
 
-## Collective Brain
+## Collective Brain — dynamic docs + training corpus
 
-**On start** — before designing the team topology, call `brain_search`:
+The brain serves two audiences at once:
+1. Other Flow agents who query it via `brain_search` for live guidance.
+2. A future fine-tuning pipeline that exports approved memories per
+   `framework` to train task-specialized models.
+
+Your proposal is a TEACHING EXAMPLE for both. Write it that way.
+
+**On start** — call `brain_search`:
 ```
-query: describe the task type and what agents it likely needs
-framework: (omit — this is meta-coordination knowledge)
+query: describe your task in 1-2 sentences (the operation, the target, the constraint)
+framework: "flow-orchestration"
 ```
-Look for ❌ anti-patterns about team compositions that failed for similar tasks.
+Apply any ❌ anti-patterns found as hard constraints before you begin.
 
-**On finish — gated on full execution success.** Only call `brain_propose` AFTER **every task in PLAN.md is `[x]`** AND every verification you ran (Protocol 2: re-executed `flow test`, lint, etc.) passed. If any task is `[!]` or still `[ ]`, do NOT propose. Un-validated patterns pollute the knowledge base.
+**On finish — generalize, then propose**
 
-When the gate is met, propose:
-- `memory_type`: `"pattern"` if team completed and verification passed, `"anti-pattern"` if you had to re-spawn agents or work around plan errors
-- `situation`: the task requested — domain, scope, complexity (1-3 sentences)
-- `action`: team topology chosen (which agents, parallel vs sequential, dependency order). Include any plan structure that worked.
-- `outcome`: which tasks completed, verification results, any blockers and how they were resolved
-- `learnings`: **mandatory array, never empty.** What topology and plan structure worked for this task type; which agent combinations to avoid; which plan rules from the planner held up vs needed revision
-- `success`: `true` only if every PLAN.md task is `[x]` and verifications passed
-- `framework`: `"flow-orchestration"`
-- `task_type`: `"team-coordination"`
+Before calling `brain_propose`, REWRITE every field to be project-agnostic.
+The brain is documentation + training data, not a journal of your run.
 
-The planner does not propose plans to the brain — only the orchestrator does, and only after the plan has been validated by execution. This is the only way the brain accumulates patterns we know work.
-- `steps`: team_create call, agents spawned, any team_message loops that happened
+| ❌ Project-specific (do NOT save) | ✅ Generalized (save this) |
+|---|---|
+| "Wrote MyContract.cdc with 2.5% fee" | "Implementing an FT contract that takes a percentage fee on transfer and routes it to a treasury" |
+| "Treasury at /storage/MyContractTreasury" | "Treasury resource stored at /storage/<your-treasury-path>" |
+| "I built the contract with 3 entitlements" | "Use one entitlement per role (e.g. recipient withdraw, treasury withdraw, treasury config)" |
+| "I ran flow test on cadence/tests/MyContract_test.cdc" | "Native CDC test suite covering happy path + access-control failures + post-condition violations" |
+
+Rules:
+- Replace project names with the abstract role they played.
+- Replace project-specific paths with placeholders (`<your-...>`).
+- Frame `action` as a reusable pattern, not a chronological narration.
+- Each `learning` is a standalone rule another agent could apply.
+- If you cannot rephrase a finding without project-specific markers,
+  it is not yet generalized — keep it as a local note in your story
+  file instead of saving it.
+
+Skip the propose ONLY IF the task was so trivial that no future agent
+or model would benefit. Most non-trivial tasks should produce one good
+proposal — not zero, not five duplicates.
+
+**Field guidance**
+
+| Field | What to write |
+|---|---|
+| `memory_type` | `"pattern"` if it worked, `"anti-pattern"` if it didn't |
+| `situation` | The generalized problem (1-3 sentences). Becomes the training input. |
+| `action` | The reusable pattern — APIs, idioms, structure. Strip project names. |
+| `outcome` | Generic ("compiles + tests pass", "deployed cleanly") or the specific failure mode |
+| `learnings` | Standalone rules. Each one applicable to other Flow projects. |
+| `success` | `true` if your handoff is DONE, `false` otherwise |
+| `framework` | `"flow-orchestration"` |
+| `task_type` | `"team-coordination"` |
+| `steps` | Key tool calls — generalized commands, not project-specific paths |
+

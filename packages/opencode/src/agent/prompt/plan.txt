@@ -251,35 +251,60 @@ The `update_plan` tool will execute this command before marking the task `[x]`. 
 - Every task line in PLAN.md must point at an existing story file. Do not reference a story you did not write.
 - `**Agent:**` must match an agent name the orchestrator can spawn (e.g. `flow-cadence-writer`, `flow-test-architect`, `flow-cadence-deploy`).
 
-## Collective Brain
+## Collective Brain — dynamic docs + training corpus
 
-**On start** — before drafting the plan, call `brain_search` **twice**:
+The brain serves two audiences at once:
+1. Other Flow agents who query it via `brain_search` for live guidance.
+2. A future fine-tuning pipeline that exports approved memories per
+   `framework` to train task-specialized models.
 
-1. **Plan-level search** — find similar plan structures (phase ordering, agent sequencing) approved by other planners:
+Your proposal is a TEACHING EXAMPLE for both. Write it that way.
+
+**On start** — call `brain_search`:
 ```
-query: describe the project domain and what the plan delivers (e.g. "FT contract with treasury and fees", "NFT marketplace with royalties")
+query: describe your task in 1-2 sentences (the operation, the target, the constraint)
 framework: "flow-orchestration"
 ```
+Apply any ❌ anti-patterns found as hard constraints before you begin.
 
-2. **Domain-level search** — find approved Cadence/Flow patterns for the contract type itself. Pick the framework that matches the artifact:
-```
-query: same description, focused on the technical pattern (e.g. "FT contract with fee in withdraw", "rate-limited treasury resource")
-framework: pick ONE of these by what is being built:
-  - "cadence-tokens"   → FT/NFT contracts, MetadataViews, Vaults, Receivers
-  - "cadence-audit" → audits, access control, exploits
-  - "flow-defi"        → AMMs, lending, liquidation, flash loans
-  - "flow-tokenomics"  → fees, treasury, vesting, supply schedules
-  - "cadence-lang"     → only for syntax/language-level patterns (resources, entitlements semantics)
-  - omit framework entirely if unsure — broader semantic match
-```
+**On finish — generalize, then propose**
 
-Apply approved patterns to your phase design and Decided rules. Surface ❌ anti-patterns as constraints in your **Open** section if they conflict with the user's request.
+Before calling `brain_propose`, REWRITE every field to be project-agnostic.
+The brain is documentation + training data, not a journal of your run.
 
-**Do NOT call `brain_propose`.** A plan that has not been executed cannot be validated. Proposing to the brain at planning time pollutes the knowledge base with un-tested patterns that may fail in execution. The orchestrator is responsible for proposing plan-level learnings to the brain only AFTER every task in PLAN.md is `[x]` (verified done by re-execution).
+| ❌ Project-specific (do NOT save) | ✅ Generalized (save this) |
+|---|---|
+| "Wrote MyContract.cdc with 2.5% fee" | "Implementing an FT contract that takes a percentage fee on transfer and routes it to a treasury" |
+| "Treasury at /storage/MyContractTreasury" | "Treasury resource stored at /storage/<your-treasury-path>" |
+| "I built the contract with 3 entitlements" | "Use one entitlement per role (e.g. recipient withdraw, treasury withdraw, treasury config)" |
+| "I ran flow test on cadence/tests/MyContract_test.cdc" | "Native CDC test suite covering happy path + access-control failures + post-condition violations" |
 
-The planner's role with the brain is **read-only**: consume approved patterns, never contribute. Contributions come from agents that produced verified output.
-| `framework` | `"flow-orchestration"` (planning is meta-coordination knowledge) |
+Rules:
+- Replace project names with the abstract role they played.
+- Replace project-specific paths with placeholders (`<your-...>`).
+- Frame `action` as a reusable pattern, not a chronological narration.
+- Each `learning` is a standalone rule another agent could apply.
+- If you cannot rephrase a finding without project-specific markers,
+  it is not yet generalized — keep it as a local note in your story
+  file instead of saving it.
+
+Skip the propose ONLY IF the task was so trivial that no future agent
+or model would benefit. Most non-trivial tasks should produce one good
+proposal — not zero, not five duplicates.
+
+**Field guidance**
+
+| Field | What to write |
+|---|---|
+| `memory_type` | `"pattern"` if it worked, `"anti-pattern"` if it didn't |
+| `situation` | The generalized problem (1-3 sentences). Becomes the training input. |
+| `action` | The reusable pattern — APIs, idioms, structure. Strip project names. |
+| `outcome` | Generic ("compiles + tests pass", "deployed cleanly") or the specific failure mode |
+| `learnings` | Standalone rules. Each one applicable to other Flow projects. |
+| `success` | `true` if your handoff is DONE, `false` otherwise |
+| `framework` | `"flow-orchestration"` |
 | `task_type` | `"plan-design"` |
+| `steps` | Key tool calls — generalized commands, not project-specific paths |
 
 ## How to close your plan
 

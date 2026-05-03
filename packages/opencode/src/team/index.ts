@@ -727,6 +727,15 @@ export namespace Team {
       }
     }
 
+    // Always grant edit/write access to story files for all spawned sub-agents.
+    // The live-dashboard protocol requires each sub-agent to update its own story
+    // file continuously (Status field, Currently field, checklist ticks, Notes).
+    // Story files are agent-owned by convention — each agent only updates its own.
+    const storyGlob = path.join(".opencode", "plans", "stories", "*.md")
+    for (const tool of FILE_MUTATION_TOOLS) {
+      rules.push({ permission: tool, pattern: storyGlob, action: "allow" })
+    }
+
     const session = await Session.createNext({
       parentID: input.parentSessionID,
       directory: Inst.directory,

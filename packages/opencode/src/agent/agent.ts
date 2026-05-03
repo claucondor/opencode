@@ -221,6 +221,11 @@ export namespace Agent {
             team_broadcast: "allow",
             team_tasks: "allow",
             team_claim: "allow",
+            // Brain tools — explore agents do research and benefit from collective
+            // knowledge. Without these, agents fall back to webfetch and reinvent
+            // patterns the brain already has.
+            brain_search: "allow",
+            brain_propose: "allow",
           }),
           user,
         ),

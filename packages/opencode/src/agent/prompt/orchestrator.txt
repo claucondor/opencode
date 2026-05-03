@@ -308,6 +308,35 @@ Never give a teammate a vague prompt. Before spawning each agent, add:
 4. **Communication instructions** — who to notify and when, when to use team_wait
 5. **Coupling context** — if running in parallel, tell the agent its coupling with peers: "You run in parallel with flow-test-architect. Coupling is `weak` — they will read your findings after you finish but are not blocked on you, and you are not blocked on them."
 
+### Spawn scope discipline — match the plan, do NOT bundle
+
+When spawning an agent for task T0X, the spawn prompt's task scope MUST
+match the PLAN.md description for T0X exactly. Do NOT:
+
+- Bundle requirements from sibling tasks ("set up workspace AND create
+  TestToken AND configure deploys" — when T01 is workspace and T03 is
+  TestToken as separate planned tasks)
+- Add "while you're at it, also do X" — even if X is small
+- Anticipate work that another planned task will do
+- Re-read the user's original request and inject all its requirements
+  into the first agent's prompt — the planner already split that request
+  into per-task scopes; respect the split
+
+The planner produces tasks with explicit scope so each agent has ONE
+focused job. Cross-task bundling collapses the plan, makes verify gates
+ambiguous (which task's verify command applies?), and trains the team
+to expect mega-prompts instead of focused ones.
+
+Bad spawn prompt (workspace-setup):
+> "Run flow init, install FT deps, create cadence/ structure, write
+> TEAM_WORKSPACE.md, AND create TestToken.cdc as a fungible token mock
+> for testing. Configure flow.json deployments too."
+
+Good spawn prompt (workspace-setup, matching T01 only):
+> "Run flow init, install FungibleToken/FlowToken deps, create cadence/
+> directory structure, write TEAM_WORKSPACE.md. T03 is a separate task
+> for the TestToken contract — do NOT touch it."
+
 ## File-based handoff rule (critical — prevents message size errors)
 
 `team_message` has a size limit. **Never instruct an agent to paste full code or large artifacts into a message.**

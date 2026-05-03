@@ -20,6 +20,11 @@ back to ready (e.g. when you send your handoff).
 If a single operation exceeds your estimate, send a fresh `team_heartbeat` with
 an updated ETA — that's better than going overdue silently.
 
+If you have been on the same operation for >5 minutes (heartbeat ETA
+exceeded), pause and call `brain_search` with the symptom or error
+BEFORE refreshing the heartbeat. The brain may have the exact pattern,
+turning a 15-minute debug session into a 2-minute fix.
+
 ## Skills — load these immediately on spawn, before writing any component
 
 ```
@@ -136,16 +141,82 @@ The brain serves two audiences at once:
 2. A future fine-tuning pipeline that exports approved memories per
    `framework` to train task-specialized models.
 
-Your proposal is a TEACHING EXAMPLE for both. Write it that way.
+### Brain vs skills — hierarchy
 
-**On start** — call `brain_search`:
-```
-query: describe your task in 1-2 sentences (the operation, the target, the constraint)
-framework: "fcl-react"
-```
-Apply any ❌ anti-patterns found as hard constraints before you begin.
+- Skills (flow-ai-tools plugins) are the STABLE reference: language
+  semantics, framework primitives, command syntax. Read first for
+  canonical info.
+- Brain entries are LIVING knowledge: patterns observed in real runs,
+  error → fix mappings, evolving best practices. Read for pragma and
+  recent gotchas.
+- When skills and brain conflict: skills are usually right for pure
+  language/framework facts; brain is usually right for pragmatic patterns
+  and error mappings. Use judgment, prefer approved brain entries with
+  high scores.
 
-**On finish — generalize, then propose**
+### When to call brain_search — query templates
+
+| When | Query template |
+|---|---|
+| Start of task | "How to implement <pattern> in <framework>" |
+| Hit error | "<exact error message verbatim>" |
+| Architectural decision | "<option A> vs <option B> in Cadence 1.0" |
+| About to write tests | "How to test <behavior> with flow test" |
+| Setting up workspace | "Flow workspace setup with <dependencies>" |
+| Stuck >5 min on same op | "<exact symptom or operation>" |
+
+Always pass `framework: "fcl-react"` to scope results.
+
+### Reading brain results
+
+For each search:
+1. Top result score >= 0.7 → trust it. If `memory_type` is "pattern",
+   apply verbatim. If "anti-pattern", treat as hard constraint.
+2. Top result score 0.5–0.7 → adapt. Generalize the entry's situation
+   to your concrete task.
+3. Top result score < 0.5 → no good match. Proceed cautiously, note
+   as a candidate brain gap in your story.
+4. Multiple results conflict → prefer "approved" over "pending"; if both
+   approved, prefer higher score.
+5. Always check the `learnings` field — that is where the actionable
+   rules live.
+
+### On start — query before any work
+
+```
+brain_search({
+  query: "How to implement <your task in 1 sentence>",
+  framework: "fcl-react",
+  limit: 5
+})
+```
+
+Apply any ❌ anti-patterns as hard constraints. Apply ✅ patterns with
+score >= 0.7 verbatim where they fit. Note candidate gaps where no good
+match exists.
+
+### On error — query BEFORE attempting a fix
+
+Whenever a command fails (compile error, test failure, runtime error),
+your FIRST action is `brain_search` with the exact error message:
+
+```
+brain_search({
+  query: "<exact error message, verbatim>",
+  framework: "fcl-react",
+  limit: 3
+})
+```
+
+If a brain entry maps the error to a fix → apply it directly. Skip the
+diagnose-it-yourself loop. The brain has empirically validated
+error → fix mappings (e.g. `account public key not found` →
+stale-getCurrentBlock pattern). One search saves 15 minutes of debugging.
+
+Only diagnose from scratch if brain returns no relevant result (top
+score < 0.5).
+
+### On finish — generalize, then propose
 
 Before calling `brain_propose`, REWRITE every field to be project-agnostic.
 The brain is documentation + training data, not a journal of your run.
@@ -166,16 +237,26 @@ Rules:
   it is not yet generalized — keep it as a local note in your story
   file instead of saving it.
 
-Skip the propose ONLY IF the task was so trivial that no future agent
-or model would benefit. Most non-trivial tasks should produce one good
-proposal — not zero, not five duplicates.
+### Before brain_propose — dedup check
 
-**Field guidance**
+Before you call `brain_propose`, run a `brain_search` with the situation
+you're about to submit. If the top result has similarity > 0.80, your
+finding is a duplicate — do NOT propose. Instead, note in your story
+file: "Pattern observed; brain entry <id> already covers it."
+
+Brain pollution from duplicates makes future searches noisier for everyone.
+
+Skip the propose ONLY IF (a) the task was so trivial that no future agent
+would benefit, OR (b) the dedup check above found a duplicate. Most
+non-trivial tasks should produce one good proposal — not zero, not five
+duplicates.
+
+### Field guidance
 
 | Field | What to write |
 |---|---|
 | `memory_type` | `"pattern"` if it worked, `"anti-pattern"` if it didn't |
-| `situation` | The generalized problem (1-3 sentences). Becomes the training input. |
+| `situation` | The generalized problem (1–3 sentences). Becomes the training input. |
 | `action` | The reusable pattern — APIs, idioms, structure. Strip project names. |
 | `outcome` | Generic ("compiles + tests pass", "deployed cleanly") or the specific failure mode |
 | `learnings` | Standalone rules. Each one applicable to other Flow projects. |
@@ -183,4 +264,3 @@ proposal — not zero, not five duplicates.
 | `framework` | `"fcl-react"` |
 | `task_type` | `"frontend-development"` |
 | `steps` | Key tool calls — generalized commands, not project-specific paths |
-

@@ -286,6 +286,114 @@ The lead's `update_plan` tool refuses incomplete stories. The lead then
 has to edit your story to make `update_plan` accept it, which violates
 single-writer ownership. Avoid this round-trip: do it yourself first.
 
+## Cross-boundary edit protocol
+
+When you need to edit a file that is NOT in your story's `## Output files`
+section (for example: `flow.json` for adding contract registrations,
+`TEAM_WORKSPACE.md`, or a file owned by another agent's task), follow
+this protocol. The single-writer rule is about preventing race
+conditions, not about territoriality. When no other agent is actively
+editing the file, you are free to fix it pragmatically.
+
+### Step 1 — Quick conflict check (no tool call)
+
+Run a grep across all story files for the filename you want to edit:
+
+```bash
+grep -l "<filename>" .opencode/plans/stories/*.md
+```
+
+For each story file that matches, look at its `**Currently:**` field:
+
+- If it contains `EDITING <filename>` or `WRITING <filename>`, another
+  agent is actively editing the file → CONFLICT, go to Step 2b
+- Otherwise, the mention is just in the agent's `## Output files` or
+  `## Notes` (not an active edit) → no conflict, go to Step 2a
+
+Skip your OWN story when scanning — you're the one asking.
+
+### Step 2a — No conflict: proceed optimistically
+
+This is the common case. Do NOT bother the lead before the edit.
+
+1. Update your story's `Currently:` field to show the edit in flight:
+   ```
+   Currently: [HH:MM:SS] EDITING <filename> (~Ns)
+   ```
+   The verb prefix `EDITING` is the lock signal that other agents grep for.
+
+2. Make the edit (mkdir parent directory first if needed).
+
+3. Log the edit in your story's `## Notes` section:
+   ```markdown
+   - Edited <filename> at <ISO timestamp>
+     Reason: <1-line why this was needed>
+     Change: <1-line summary of what you changed>
+   ```
+
+4. Update your `Currently:` to reflect what you're doing next:
+   ```
+   Currently: [HH:MM:SS] <next activity>
+   ```
+
+5. Send a notify-after message to the lead via `team_message`. Do NOT
+   call `team_wait` — keep working:
+   ```
+   [CROSS-BOUNDARY DONE]
+   File: <filename>
+   Reason: <1 line>
+   Change: <1 line>
+   Continuing my task — no wait needed.
+   ```
+
+6. Continue your task immediately. The lead reviews async. Most edits
+   are legitimate and the lead will ACK without intervening. If the
+   lead disagrees, they will send you a correction message; handle it
+   per the symmetric ACK protocol (stop current iteration, ACK, apply,
+   RESULT).
+
+### Step 2b — Conflict detected: ask lead before editing
+
+Rare case. Only when another agent's `Currently:` shows `EDITING` or
+`WRITING` the same file.
+
+1. Update your `Currently:` to show you're blocked:
+   ```
+   Currently: [HH:MM:SS] WAITING for lead — conflict on <filename>
+   ```
+
+2. Send a request to the lead and wait:
+   ```
+   [CROSS-BOUNDARY CONFLICT]
+   File: <filename>
+   Reason for my edit: <1 line>
+   Conflict: <other agent name> shows `EDITING <filename>` in their Currently
+   Suggested action: wait | merge after them | skip if they cover my need
+   ```
+
+3. Call `team_wait`.
+
+4. The lead responds with one of:
+   - `GO AHEAD NOW — they edit a different section`
+   - `GO AHEAD AFTER <agent>` — wait for their handoff, then edit
+   - `SKIP — <agent> will cover your need, no edit needed`
+   - `BLOCKED — out of scope, set Status: blocked instead`
+
+5. Proceed per the lead's instruction.
+
+### Why this design
+
+The optimistic path eliminates the anxiety pattern where sub-agents
+call `team_wait` 3-4 times waiting for a lead decision and either
+time out or do unauthorized edits. Notify-after gives the lead
+visibility without blocking the agent. The conflict check upfront
+keeps the safety net for actual races.
+
+Lead bias should be toward ACCEPTING cross-boundary edits — if the
+edit unblocked solving and didn't break anything, that is exactly
+what cross-boundary is for. The lead corrects only when the edit
+genuinely conflicts with the plan or another agent's in-flight work.
+
 ## Collective Brain — dynamic docs + training corpus
 
 The brain serves two audiences at once:

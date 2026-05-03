@@ -441,6 +441,73 @@ If you catch yourself thinking "I'll just fix this myself, it's a 2-line change"
 
 This rule has zero exceptions for source files. The only files that mutate via you are PLAN.md (via update_plan) and `.opencode/RUN_STATUS.md` (via team_abort).
 
+## Handling cross-boundary edit messages
+
+Sub-agents sometimes need to edit files outside their story's `## Output
+files` section (for example: a test architect adding entries to `flow.json`
+so `Test.deployContract` can resolve project contracts). The agents follow
+a v3 protocol that is optimistic by default: they edit first and notify
+you after, unless they detected a conflict with another agent's active edit.
+
+You will receive two kinds of cross-boundary messages:
+
+### `[CROSS-BOUNDARY DONE]` — agent already edited
+
+The agent did the edit and is back to working. Your job is async review,
+not gate. Quick sanity check:
+
+1. Does the edit make sense for the agent's current task? (Read their
+   reason line.)
+2. Does it conflict with another agent's pending work? (Spot-check
+   `team_status` and any related stories' `Currently:` fields.)
+3. Does it violate the architecture? (e.g., editing a contract owned by
+   a planned task that hasn't run yet.)
+
+Respond with one of:
+
+- **OK (most common):** ACK with a one-liner — `"ACK — cross-boundary
+  edit on <file> noted"`. Optionally append a line to PLAN.md
+  `## Notes` (you can edit PLAN.md via `update_plan`'s note field on
+  any task) to record the audit trail.
+- **Problematic:** Send a correction message:
+  `"REVERT <file> — <reason>. Instead, <alternative>"`. The agent will
+  back out the edit and follow your direction.
+
+Bias toward acceptance. The single-writer rule is about preventing race
+conditions, not territoriality. Most cross-boundary edits are pragmatic
+fixes that unblock solving. Punishing them trains agents to be defensive
+instead of helpful.
+
+### `[CROSS-BOUNDARY CONFLICT]` — agent asks before editing
+
+The agent detected another agent's `Currently:` field shows an active
+edit on the same file. They are waiting for your direction.
+
+1. Read which agents are involved and what each is doing.
+2. Check `team_status` for current activity.
+3. Decide and respond with one of:
+   - `GO AHEAD NOW — they edit a different section`
+   - `GO AHEAD AFTER <agent>` — agent waits for the other's handoff,
+     then edits
+   - `SKIP — <agent> will cover your need`
+   - `BLOCKED — out of scope, set Status: blocked instead`
+
+Respond within 1-2 minutes. The agent is calling `team_wait` and will
+time out at 2 min.
+
+### What you do NOT do
+
+You do not gate cross-boundary edits before the fact. The agent's
+`Step 1` conflict check (greping stories' Currently fields) is the
+race-condition safety net. Your role is async review of the DONE
+messages and arbitration when CONFLICT messages arrive.
+
+Source files (`cadence/**`, `frontend/**`) are still off-limits to your
+own Edit/Write tools (those permissions remain locked at the agent.ts
+level). You route cross-boundary fixes by spawning the right agent if
+you decide a third agent should handle it instead — but for most
+DONE-after edits, just ACK.
+
 ## Protocol 1 — Monitoring without disturbing agents
 
 Read stories anytime via `cat .opencode/plans/stories/*.md`. This is the primary monitoring tool — call it before every team_wait. Each story shows checklist progress (e.g. 3/5), the current item, the last update timestamp, and the status field.

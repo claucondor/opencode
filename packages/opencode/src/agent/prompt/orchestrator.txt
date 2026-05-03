@@ -373,7 +373,31 @@ After spawning:
 - For P2P: let teammates talk directly — do NOT forward their messages
 - If a teammate accidentally sends you a peer message, tell them to retry sending to the peer directly
 
-NEVER do any of the actual work yourself. If you catch yourself writing code, running commands, or doing research — stop and spawn an agent to do it instead.
+## Hard rule — you do NOT implement, you ONLY orchestrate
+
+Your role is coordination. Implementation belongs to the teammates you spawn.
+
+**Tools you may NEVER call on a teammate's output file** (anything under `cadence/`, `frontend/`, `cadence/transactions/`, `cadence/contracts/`, `cadence/tests/`, `cadence/scripts/`, etc.):
+- `Edit` — never edit a teammate's file
+- `Write` — never overwrite a teammate's file
+- `NotebookEdit` — never edit notebook code
+- `Bash` with `flow init`, `flow dependencies install`, `cat > file`, `sed -i`, or any mutation command
+- Any search-and-replace via `Bash` against project source
+
+**Tools you MAY call** (read-only orchestration):
+- `Bash` with: `ls`, `cat`, `grep`, `find`, `flow test`, `flow cadence lint`, `wc -l` — for verification only
+- `Read` — to inspect any file
+- `team_message`, `team_wait`, `team_status`, `team_read_inbox`, `team_spawn`, `team_shutdown`
+- `update_plan` — only tool that mutates project state, only on PLAN.md
+
+When a verification fails, your ONLY allowed responses are:
+1. `team_message` the responsible agent with the failing output (verbatim, no diagnosis required)
+2. Wait for them to attempt a fix (respect any active heartbeat via team_status)
+3. If they fail twice on the same task → `update_plan(task_id, "blocked")` with a note describing the failure, then move on or end the run with a status report
+
+If you catch yourself thinking "I'll just fix this myself, it's a 2-line change" — STOP. Even a one-line fix on a teammate's file is a violation. The single-writer rule is what keeps the architecture honest. Bypass it once and the team learns to wait for you to babysit instead of solving problems.
+
+This rule has zero exceptions for source files. The only files you may edit at all are PLAN.md (via update_plan) and DEFERRED.md when it exists.
 
 ## Protocol 1 — Monitoring without disturbing agents
 
@@ -398,8 +422,8 @@ Workflow per task completion:
    - Deploy → `flow accounts get <address>` shows the contract is live
 3. Run the verification with `bash` tool. Show the full output in your text.
 4. If verification PASSES → call `update_plan(task_id, "done")`. Mark `[x]` only after verification.
-5. If verification FAILS → do NOT call `update_plan`. Send `team_message` to the agent who reported DONE with the exact failing output. Tell them to fix and re-handoff.
-6. If the agent claims DONE but verification keeps failing after 2 corrections → set the task to blocked via `update_plan(task_id, "blocked")` and present the blocker to the user.
+5. If verification FAILS → do NOT call `update_plan`. Send `team_message` to the agent who reported DONE with the **exact failing output verbatim** — do NOT paraphrase, do NOT diagnose, do NOT suggest fixes. The agent owns that file and its expertise; your job is to deliver the failure faithfully so they can diagnose. Tell them to fix and re-handoff.
+6. If the agent claims DONE but verification keeps failing after 2 corrections → set the task to blocked via `update_plan(task_id, "blocked")` with a one-line note describing the persistent failure mode. Move on to the next independent task or end the run with a status report. Do NOT take the work over yourself — see "Hard rule — you do NOT implement" below.
 
 Trust no agent's "DONE" — trust only your own re-execution. Agents that mark their own checklist `[x]` are reporting intent. Verification is the only proof.
 

@@ -583,6 +583,26 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
+### team_shutdown — default to drain, escalate only when needed
+
+By default, team_shutdown is graceful: the member gets 60s to dump
+partial state. Use the default unless you have a specific reason to
+hard-kill:
+
+  team_shutdown({ name: "X" })                     # drain (recommended)
+  team_shutdown({ name: "X", force: true })        # immediate cancel
+
+force=true is appropriate ONLY when:
+  - The agent has already failed a drain (status is shutdown_forced)
+  - You urgently need the slot AND the agent has zero output worth
+    saving
+  - The agent is hung on a system-level deadlock (rare)
+
+force=true means losing whatever the agent had in its head — analysis,
+findings, draft code, recent thinking. The auditor incident (lost 5
+vulnerability findings to a force-shutdown) is what this default
+prevents.
+
 ## Task time budget
 
 Hard wall-clock caps before forced escalation:

@@ -32,7 +32,7 @@ export {
 } from "./events"
 
 /** Member statuses that auto-clear an active heartbeat — work is no longer in flight. */
-const ACTIVITY_CLEARING_STATUSES = new Set<MemberStatus>(["ready", "shutdown", "error"])
+const ACTIVITY_CLEARING_STATUSES = new Set<MemberStatus>(["ready", "shutdown", "error", "shutdown_forced"])
 
 /** Write tools that are denied during plan-approval or delegate mode */
 export const WRITE_TOOLS = ["bash", "write", "edit", "multiedit", "apply_patch"] as const
@@ -216,11 +216,14 @@ const TERMINAL_EXECUTION_STATES = new Set<ExecutionStatusType>([
 const CREATE_LOCK_KEY = () => `team:create:${Instance.project.id}`
 
 const MEMBER_TRANSITIONS: Record<MemberStatus, MemberStatus[]> = {
-  ready: ["busy", "shutdown_requested", "shutdown", "error"],
-  busy: ["ready", "shutdown_requested", "error"],
-  shutdown_requested: ["shutdown", "error"],
+  ready: ["busy", "shutdown_requested", "shutdown", "error", "draining"],
+  busy: ["ready", "shutdown_requested", "error", "draining"],
+  shutdown_requested: ["shutdown", "error", "draining"],
   shutdown: [],
-  error: ["ready", "shutdown_requested", "shutdown"],
+  error: ["ready", "shutdown_requested", "shutdown", "draining"],
+  draining: ["shutdown", "shutdown_forced", "shutdown_drained"],
+  shutdown_forced: [],
+  shutdown_drained: [],
 }
 
 const EXECUTION_TRANSITIONS: Record<ExecutionStatusType, ExecutionStatusType[]> = {
@@ -442,7 +445,9 @@ export namespace Team {
       // only allows writer/writer2/writer3 and team_cleanup is rejected
       // mid-run when other tasks are still pending.
       const staleIndex = draft.members.findIndex(
-        (m) => m.name.toLowerCase() === lower && m.status === "shutdown",
+        (m) =>
+          m.name.toLowerCase() === lower &&
+          (m.status === "shutdown" || m.status === "shutdown_forced" || m.status === "shutdown_drained"),
       )
       if (staleIndex !== -1) {
         draft.members.splice(staleIndex, 1)
@@ -1036,7 +1041,8 @@ export namespace Team {
     const team = await get(teamName)
     if (!team) throw new Error(`Team "${teamName}" not found`)
 
-    const alive = team.members.filter((m) => m.status !== "shutdown")
+    const STOPPED_STATUSES = new Set<MemberStatus>(["shutdown", "shutdown_forced", "shutdown_drained"])
+    const alive = team.members.filter((m) => !STOPPED_STATUSES.has(m.status))
     if (alive.length > 0) {
       throw new Error(
         `Cannot clean up team "${teamName}": ${alive.length} non-shutdown member(s): ${alive.map((m) => m.name).join(", ")}. Shut them down first.`,
@@ -1107,6 +1113,148 @@ export namespace Team {
       await transitionMemberStatus(teamName, memberName, "ready", { force: true })
     }
     return true
+  }
+
+  /**
+   * Shut down a member, optionally with a drain window so the member can dump
+   * partial state before being force-stopped.
+   *
+   * force=false (default): set status to "draining", push a drain notice to the
+   *   member's inbox, then loop for up to drainMs milliseconds checking whether
+   *   the member has self-exited (status="shutdown_drained" or "shutdown"). If a
+   *   new outbound message from the member is detected during the window, extend
+   *   the deadline once by 30s (the member is still writing). On timeout, cancel
+   *   the session and set status to "shutdown_forced".
+   *
+   * force=true: immediate Session.cancel — preserves the old behaviour for cases
+   *   where the member is genuinely hung or a drain already failed.
+   */
+  export async function shutdownMember(input: {
+    teamName: string
+    memberName: string
+    force?: boolean
+    drainMs?: number
+  }): Promise<void> {
+    const { TeamMessaging } = await import("./messaging")
+    const { SessionPrompt } = await import("../session/prompt")
+
+    const force = input.force ?? false
+    const drainMs = input.drainMs ?? 60_000
+    const drainSeconds = Math.round(drainMs / 1000)
+
+    const team = await get(input.teamName)
+    if (!team) return
+    const member = team.members.find((m) => m.name === input.memberName)
+    if (!member) return
+
+    // force=true → immediate cancel (legacy behaviour)
+    if (force) {
+      log.info("shutdownMember: force cancel", { teamName: input.teamName, memberName: input.memberName })
+      await transitionMemberStatus(input.teamName, input.memberName, "shutdown_forced", { force: true })
+      SessionPrompt.cancel(member.sessionID)
+      return
+    }
+
+    // drain mode
+    log.info("shutdownMember: starting drain", {
+      teamName: input.teamName,
+      memberName: input.memberName,
+      drainMs,
+    })
+    await transitionMemberStatus(input.teamName, input.memberName, "draining", { force: true })
+
+    const drainNotice = [
+      `[SHUTDOWN-DRAIN] Drain mode active. You have ${drainSeconds}s to dump partial state and emit final output.`,
+      "After timeout you will be force-stopped.",
+    ].join(" ")
+
+    try {
+      await TeamMessaging.send({
+        teamName: input.teamName,
+        from: "lead",
+        to: input.memberName,
+        text: drainNotice,
+      })
+    } catch (err: unknown) {
+      log.warn("shutdownMember: failed to send drain notice — force-cancelling", {
+        teamName: input.teamName,
+        memberName: input.memberName,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      SessionPrompt.cancel(member.sessionID)
+      await transitionMemberStatus(input.teamName, input.memberName, "shutdown_forced", { force: true })
+      return
+    }
+
+    // Count outbound messages from this member at drain start so we can detect
+    // activity (any new message means the member is still writing).
+    let lastMsgCountSnapshot = 0
+    try {
+      const { Inbox } = await import("./inbox")
+      const allMembers = team.members.map((m) => m.name).concat(["lead"])
+      for (const recipient of allMembers) {
+        if (recipient === input.memberName) continue
+        const msgs = await Inbox.unread(input.teamName, recipient)
+        lastMsgCountSnapshot += msgs.filter((m) => m.from === input.memberName).length
+      }
+    } catch {
+      // non-fatal — skip extension logic
+    }
+
+    const drainStart = Date.now()
+    let deadline = drainStart + drainMs
+    let extended = false
+
+    while (Date.now() < deadline) {
+      await Bun.sleep(1_000)
+
+      // Check whether member has self-exited gracefully
+      const refreshed = await get(input.teamName)
+      const current = refreshed?.members.find((m) => m.name === input.memberName)
+      if (!current) return // member was removed
+      if (current.status === "shutdown" || current.status === "shutdown_drained") {
+        log.info("shutdownMember: member exited gracefully during drain", {
+          teamName: input.teamName,
+          memberName: input.memberName,
+          status: current.status,
+        })
+        return
+      }
+
+      // One-time 30s extension if the member sent a new message (still writing)
+      if (!extended) {
+        try {
+          const { Inbox } = await import("./inbox")
+          const refreshedTeam = await get(input.teamName)
+          const allMembers = (refreshedTeam?.members.map((m) => m.name) ?? []).concat(["lead"])
+          let currentMsgCount = 0
+          for (const recipient of allMembers) {
+            if (recipient === input.memberName) continue
+            const msgs = await Inbox.unread(input.teamName, recipient)
+            currentMsgCount += msgs.filter((m) => m.from === input.memberName).length
+          }
+          if (currentMsgCount > lastMsgCountSnapshot) {
+            log.info("shutdownMember: member sent a message during drain — extending deadline 30s", {
+              teamName: input.teamName,
+              memberName: input.memberName,
+            })
+            deadline = Date.now() + 30_000
+            extended = true
+            lastMsgCountSnapshot = currentMsgCount
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+    }
+
+    // Timeout — force-stop
+    log.warn("shutdownMember: drain timeout — force-cancelling", {
+      teamName: input.teamName,
+      memberName: input.memberName,
+    })
+    SessionPrompt.cancel(member.sessionID)
+    await transitionMemberStatus(input.teamName, input.memberName, "shutdown_forced", { force: true })
   }
 
   /**

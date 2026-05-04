@@ -1,7 +1,16 @@
 import z from "zod"
 import { BusEvent } from "../bus/bus-event"
 
-export const MemberStatus = z.enum(["ready", "busy", "shutdown_requested", "shutdown", "error"])
+export const MemberStatus = z.enum([
+  "ready",
+  "busy",
+  "shutdown_requested",
+  "shutdown",
+  "error",
+  "draining",
+  "shutdown_forced",
+  "shutdown_drained",
+])
 export type MemberStatus = z.infer<typeof MemberStatus>
 
 export const ExecutionStatus = z.enum([

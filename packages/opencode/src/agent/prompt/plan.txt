@@ -199,6 +199,24 @@ Example flow:
   - `## Open` no longer mentions the rate limit default — line removed entirely
 - If `## Open` would become empty, write a single line: `— (none)`
 
+### Technical constants — verify before writing to Decided
+
+Network addresses, contract addresses, storage/public paths, network
+identifiers and similar concrete values must come from a verified
+source, never from your memory. The values in your training data are
+often stale or specific to a different network than the one in use.
+
+Verification order:
+1. If `flow.json` exists in the workspace → read it. accounts,
+   networks, contracts, dependencies.aliases hold the canonical values.
+2. Else `brain_search` with the specific question.
+3. Else ask the user via `Question.ask`. Do not guess.
+
+If the task does not require a literal value, prefer abstract phrasing
+in Decided (e.g. "treasury owner = service account, resolved at deploy
+time") over a hardcoded address. Abstract decisions survive workspace
+changes.
+
 ### File 2..N — `.opencode/plans/stories/T<NN>-<slug>.md`
 
 Write one story file per task. Use this exact format:

@@ -643,27 +643,6 @@ stale-getCurrentBlock pattern). One search saves 15 minutes of debugging.
 Only diagnose from scratch if brain returns no relevant result (top
 score < 0.5).
 
-### On finish — generalize, then propose
-
-Before calling `brain_propose`, REWRITE every field to be project-agnostic.
-The brain is documentation + training data, not a journal of your run.
-
-| ❌ Project-specific (do NOT save) | ✅ Generalized (save this) |
-|---|---|
-| "Wrote MyContract.cdc with 2.5% fee" | "Implementing an FT contract that takes a percentage fee on transfer and routes it to a treasury" |
-| "Treasury at /storage/MyContractTreasury" | "Treasury resource stored at /storage/<your-treasury-path>" |
-| "I built the contract with 3 entitlements" | "Use one entitlement per role (e.g. recipient withdraw, treasury withdraw, treasury config)" |
-| "I ran flow test on cadence/tests/MyContract_test.cdc" | "Native CDC test suite covering happy path + access-control failures + post-condition violations" |
-
-Rules:
-- Replace project names with the abstract role they played.
-- Replace project-specific paths with placeholders (`<your-...>`).
-- Frame `action` as a reusable pattern, not a chronological narration.
-- Each `learning` is a standalone rule another agent could apply.
-- If you cannot rephrase a finding without project-specific markers,
-  it is not yet generalized — keep it as a local note in your story
-  file instead of saving it.
-
 ### Mandatory pre-propose transformation pass
 
 Before EVERY brain_propose, run this transformation explicitly:

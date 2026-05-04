@@ -639,6 +639,41 @@ Rules:
   it is not yet generalized — keep it as a local note in your story
   file instead of saving it.
 
+### Mandatory pre-propose transformation pass
+
+Before EVERY brain_propose, run this transformation explicitly:
+
+Step 1 — Build the project-name list. Read the workspace's
+cadence/contracts/*.cdc filenames. The basenames are project-names.
+Example: ["ArtNFT", "Marketplace", "Royalty"].
+
+Step 2 — For EACH field in your proposal (situation, action, outcome,
+each learning), apply these substitutions:
+  - Project-name → abstract role:
+      "ArtNFT" → "the NFT contract"
+      "Marketplace" (when a generic role) → "the marketplace contract"
+      "TipJar" → "the FT contract with fee"
+  - Specific paths → placeholders:
+      "/public/MarketplaceV1" → "/public/<your-marketplace-path>"
+      "/storage/ArtNFTAdmin" → "/storage/<your-admin-path>"
+  - Specific addresses → placeholders:
+      "0xf8d6e0586b0a20c7" → "<emulator-service-account>"
+  - Internal deliberation leftovers → final correct statement only:
+      "Serial(number:) NOT Serial(id:). Actually Serial(_)" → "Serial(_)"
+
+Step 3 — Self-test. Re-read each transformed field. Ask: "If I read
+this in 3 months on a different project, would I be able to tell
+which workspace it came from?". If yes, transformation is incomplete.
+
+Role-name vs project-name distinction: words like "Royalty",
+"Marketplace", "Admin", "Vault", "Collection" used as the role of
+a contract are GENERIC and may stay. The literal filename of YOUR
+contract is project-specific and must be replaced.
+
+If after transformation the proposal cannot be reconstructed without
+project context, do NOT submit — that means the learning is too
+project-specific to generalize.
+
 ### Before brain_propose — dedup check
 
 Before you call `brain_propose`, run a `brain_search` with the situation

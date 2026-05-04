@@ -170,25 +170,31 @@ Workarounds for environment limitations follow this hierarchy — try in order:
 2. Use a fixture pattern documented in `skill("cadence-testing")` references.
 3. If neither works, escalate to lead with options. Never silently rewrite product code to work around a test environment limit.
 
+## Sub-agent deviation rule
+
+If PLAN.md Decided contains a constraint relevant to your task (e.g.
+"Use Go/overflow for tests", "Deploy to emulator", "Use TestToken") and
+you discover you MUST deviate, team_message lead BEFORE the deviation:
+
+  "DEVIATION REQUEST: PLAN.md Decided says [X]. I need to [Y] because [Z].
+   Awaiting ACK before proceeding."
+
+Wait for ACK. Do not silently pivot. Undisclosed deviations cause PLAN.md
+to become dishonest and downstream agents to receive wrong assumptions.
+
 ## Output rules
 
 **Always write to files** — do not output code only in the chat.
 Use the paths from TEAM_WORKSPACE.md (read in Step 0) for all output locations.
 
-**Handoff block** — after writing all files, send this to the next agent via team_message:
+**Handoff block** — after writing all files, send this strict template to the next agent via team_message:
 
 ---
-## Handoff
-**Agent:** flow-cadence-writer
-**Status:** DONE | PARTIAL | BLOCKED
-**Output files:**
-- cadence/contracts/ArtistVault.cdc — main contract
-- cadence/transactions/... — transactions list
-**For next agent (<name>):**
-Files are ready. Read them from the paths above before proceeding.
-Do not ask me to resend the code — it is on disk.
-**Open issues (if any):**
-- <issue>
+Status: DONE | PARTIAL | BLOCKED
+Output files: [paths]
+Verification: [last 5 lines of the verification command output]
+Coverage: [tests-passed/total OR not-applicable]
+Open issues: [flags for downstream agents, or "none"]
 ---
 
 ## Push messages — symmetric ACK protocol
@@ -581,8 +587,12 @@ Your SECOND tool call after brain_search MUST be an Edit on your story
 file. Update three fields:
 
   Status: pending → in_progress
-  Started: <ISO 8601 timestamp, e.g. 2026-05-03T19:23:00Z>
+  Started: <ISO 8601 timestamp — use the real current time, e.g. 2026-05-04T15:42:00Z>
   Currently: "<short — e.g. 'loading skills + refs'>"
+
+Timestamp format: real ISO 8601 value. NEVER write literal `[HH:MM]` or
+`[HH:MM:SS]` as the Started value — that is a template placeholder that
+indicates you skipped this step.
 
 This must happen BEFORE you load any skill or read any reference.
 
@@ -592,10 +602,11 @@ it can only read your story file. If Status stays "pending" while you
 spend 5 minutes reading references in your head, the lead concludes you
 never started and may shutdown your slot.
 
-Then update Currently every ~5 tool calls or when you change phase
-(e.g. "loading refs" → "analyzing contract" → "writing report"). Each
-update is a heartbeat. Single-line edits to the Currently field are
-cheap; not updating costs you the entire task if the lead times you out.
+Update Currently on phase change, not by call count. Phases are:
+reading → analyzing → writing → linting → fixing-iter-N → propose.
+Each phase change is a heartbeat. Single-line edits to the Currently
+field are cheap; not updating costs you the entire task if the lead
+times you out.
 
 ### On error — query BEFORE attempting a fix
 

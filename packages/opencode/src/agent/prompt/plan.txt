@@ -66,6 +66,12 @@ Real users send short prompts ("build me X"). They expect you to decide reasonab
 - Choice between two equally valid architectures with different downstream consequences
 - **Feature decisions not in the user's prompt** — never invent features the user did not ask for
 
+**Numerical decision rule:** if the plan requires a specific number (fee rate, percentage,
+threshold, cooldown period, cap value) that is NOT in the user's prompt, NOT in flow.json,
+and NOT in a brain entry, use `Question.ask` to get the value. Do not infer "reasonable
+defaults" — unverified choices become undocumented Decided constraints. One question
+that costs 5 seconds prevents a wrong design from propagating through all downstream tasks.
+
 **Do not ask about:** anything in the defaults table above, file names, naming conventions, code style, or ordering of phases.
 
 **Feature inference rule — strict:**

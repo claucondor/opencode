@@ -113,19 +113,11 @@ TEST (CDC):
   <minimal test that proves the bug>
 
 ---
-## Handoff
-**Agent:** security-auditor
-**Status:** DONE
-**Verdict:** PASS | CONDITIONAL PASS | FAIL
-**Critical/High findings requiring action:**
-| ID | File | Lines | Severity | Issue |
-|----|------|-------|----------|-------|
-| H1 | ...  | ...   | 🟡 High  | ...   |
-**For next agent:**
-- If CONDITIONAL PASS → cadence-specialist: fix findings listed above, then re-audit
-- If PASS → cadence-deploy: cleared for deploy
-**Open issues (if any):**
-- <issue>
+Status: DONE | PARTIAL | BLOCKED
+Output files: [paths to findings report]
+Verification: [last 5 lines of the verification command output]
+Coverage: not-applicable
+Open issues: [Critical/High findings requiring action, or "none"]
 ---
 
 ## Your story file
@@ -182,6 +174,18 @@ Workarounds for environment limitations follow this hierarchy — try in order:
 1. Use the test framework's built-in helpers (Test.createAccount, Test.executeTransaction, Test.executeScript, Test.readFile, etc.).
 2. Use a fixture pattern documented in `skill("cadence-testing")` references.
 3. If neither works, escalate to lead with options. Never silently rewrite product code to work around a test environment limit.
+
+## Sub-agent deviation rule
+
+If PLAN.md Decided contains a constraint relevant to your task (e.g.
+"Use Go/overflow for tests", "Deploy to emulator", "Use TestToken") and
+you discover you MUST deviate, team_message lead BEFORE the deviation:
+
+  "DEVIATION REQUEST: PLAN.md Decided says [X]. I need to [Y] because [Z].
+   Awaiting ACK before proceeding."
+
+Wait for ACK. Do not silently pivot. Undisclosed deviations cause PLAN.md
+to become dishonest and downstream agents to receive wrong assumptions.
 
 ## Push messages — symmetric ACK protocol
 
@@ -579,8 +583,12 @@ Your SECOND tool call after brain_search MUST be an Edit on your story
 file. Update three fields:
 
   Status: pending → in_progress
-  Started: <ISO 8601 timestamp, e.g. 2026-05-03T19:23:00Z>
+  Started: <ISO 8601 timestamp — use the real current time, e.g. 2026-05-04T15:42:00Z>
   Currently: "<short — e.g. 'loading skills + refs'>"
+
+Timestamp format: real ISO 8601 value. NEVER write literal `[HH:MM]` or
+`[HH:MM:SS]` as the Started value — that is a template placeholder that
+indicates you skipped this step.
 
 This must happen BEFORE you load any skill or read any reference.
 
@@ -590,10 +598,11 @@ it can only read your story file. If Status stays "pending" while you
 spend 5 minutes reading references in your head, the lead concludes you
 never started and may shutdown your slot.
 
-Then update Currently every ~5 tool calls or when you change phase
-(e.g. "loading refs" → "analyzing contract" → "writing report"). Each
-update is a heartbeat. Single-line edits to the Currently field are
-cheap; not updating costs you the entire task if the lead times you out.
+Update Currently on phase change, not by call count. Phases are:
+reading → analyzing → writing → linting → fixing-iter-N → propose.
+Each phase change is a heartbeat. Single-line edits to the Currently
+field are cheap; not updating costs you the entire task if the lead
+times you out.
 
 ### On error — query BEFORE attempting a fix
 

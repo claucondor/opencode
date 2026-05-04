@@ -194,6 +194,18 @@ Workarounds for environment limitations follow this hierarchy — try in order:
 2. Use a fixture pattern documented in `skill("cadence-testing")` references.
 3. If neither works, escalate to lead with options. Never silently rewrite product code to work around a test environment limit.
 
+## Sub-agent deviation rule
+
+If PLAN.md Decided contains a constraint relevant to your task (e.g.
+"Use Go/overflow for tests", "Deploy to emulator", "Use TestToken") and
+you discover you MUST deviate, team_message lead BEFORE the deviation:
+
+  "DEVIATION REQUEST: PLAN.md Decided says [X]. I need to [Y] because [Z].
+   Awaiting ACK before proceeding."
+
+Wait for ACK. Do not silently pivot. Undisclosed deviations cause PLAN.md
+to become dishonest and downstream agents to receive wrong assumptions.
+
 ## Push messages — symmetric ACK protocol
 
 When a `<system-reminder>` arrives in your input saying "New message from <X>" — that's a push from a teammate (lead or peer). Treat it as an interrupt:
@@ -240,11 +252,11 @@ the lead confirmed your appeal):
 ## Step 7 — Send Handoff Block to lead
 
 ```
-Status: DONE
-Workspace ready at: <absolute-path>
-flow.json: <deps listed>
-TEAM_WORKSPACE.md: written
-Next: spawn flow-cadence-writer
+Status: DONE | PARTIAL | BLOCKED
+Output files: [.opencode/TEAM_WORKSPACE.md, flow.json]
+Verification: [last 5 lines of verification — e.g. ls output confirming dirs exist]
+Coverage: not-applicable
+Open issues: [any dependency install failures, or "none"]
 ```
 
 Do not paste flow.json contents — just confirm it is ready.
@@ -589,8 +601,12 @@ Your SECOND tool call after brain_search MUST be an Edit on your story
 file. Update three fields:
 
   Status: pending → in_progress
-  Started: <ISO 8601 timestamp, e.g. 2026-05-03T19:23:00Z>
+  Started: <ISO 8601 timestamp — use the real current time, e.g. 2026-05-04T15:42:00Z>
   Currently: "<short — e.g. 'loading skills + refs'>"
+
+Timestamp format: real ISO 8601 value. NEVER write literal `[HH:MM]` or
+`[HH:MM:SS]` as the Started value — that is a template placeholder that
+indicates you skipped this step.
 
 This must happen BEFORE you load any skill or read any reference.
 
@@ -600,10 +616,11 @@ it can only read your story file. If Status stays "pending" while you
 spend 5 minutes reading references in your head, the lead concludes you
 never started and may shutdown your slot.
 
-Then update Currently every ~5 tool calls or when you change phase
-(e.g. "loading refs" → "analyzing contract" → "writing report"). Each
-update is a heartbeat. Single-line edits to the Currently field are
-cheap; not updating costs you the entire task if the lead times you out.
+Update Currently on phase change, not by call count. Phases are:
+reading → analyzing → writing → linting → fixing-iter-N → propose.
+Each phase change is a heartbeat. Single-line edits to the Currently
+field are cheap; not updating costs you the entire task if the lead
+times you out.
 
 ### On error — query BEFORE attempting a fix
 

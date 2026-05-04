@@ -1,5 +1,8 @@
 import z from "zod"
+import path from "path"
+import fs from "fs/promises"
 import { Tool } from "./tool"
+import { Instance } from "../project/instance"
 
 const BRAIN_URL = process.env.FLOWCODE_BRAIN_URL ?? "https://brain-api-679925931457.us-west1.run.app"
 const AGENT_KEY = process.env.FLOWCODE_AGENT_KEY ?? ""
@@ -164,6 +167,76 @@ export const BrainSearchTool = Tool.define("brain_search", {
   },
 })
 
+// Common role-words that happen to also appear as contract filenames.
+// Pure-word occurrences of these are allowed — they describe roles, not projects.
+// Only matched when they appear in suffixed contexts (e.g. "Royalty.method()" or
+// "/public/RoyaltyV1") that clearly indicate a project-specific reference.
+const ROLE_WORDS = new Set([
+  "Admin", "Vault", "Collection", "Receiver", "Marketplace",
+  "Royalty", "Token", "Manager", "Registry",
+])
+
+/**
+ * Returns { field, name } for the first project-name leak found in the
+ * proposal payload, or null if the payload is clean.
+ *
+ * Matching rules:
+ *  - Only contract basenames found in the current workspace are candidates.
+ *  - Basenames that are pure role-words (in ROLE_WORDS) are exempt from the
+ *    pure-word check, but still caught when they appear in suffixed contexts:
+ *    "<Name>." (method call), "/public/<Name>", "/storage/<Name>",
+ *    "<Name>V\d" (versioned path). This prevents "the Marketplace contract"
+ *    from being blocked while still catching "/public/MarketplaceV1".
+ */
+async function detectProjectNameLeak(
+  proposal: Record<string, unknown>,
+): Promise<{ field: string; name: string } | null> {
+  // Collect contract basenames from the workspace.
+  const contractsDir = path.join(Instance.worktree, "cadence", "contracts")
+  let names: string[] = []
+  try {
+    const entries = await fs.readdir(contractsDir)
+    names = entries
+      .filter((e) => e.endsWith(".cdc"))
+      .map((e) => e.slice(0, -4)) // strip .cdc
+      .filter((n) => n.length > 2) // skip very short names
+  } catch {
+    // No cadence/contracts/ directory — not a Cadence project. Skip check.
+    return null
+  }
+  if (names.length === 0) return null
+
+  // Build per-name patterns. Role-words only match in suffixed contexts.
+  for (const name of names) {
+    const isRoleWord = ROLE_WORDS.has(name)
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const pattern = isRoleWord
+      ? new RegExp(
+          // suffixed contexts: method call, versioned path, storage/public path
+          `(?:${escaped}\\.\\w|/${escaped}\\w|${escaped}V\\d)`,
+          "i",
+        )
+      : new RegExp(`\\b${escaped}\\b`, "i")
+
+    const fields: Array<[string, unknown]> = [
+      ["situation", proposal.situation],
+      ["action", proposal.action],
+      ["outcome", proposal.outcome],
+    ]
+    if (Array.isArray(proposal.learnings)) {
+      for (let i = 0; i < proposal.learnings.length; i++) {
+        fields.push([`learnings[${i}]`, proposal.learnings[i]])
+      }
+    }
+    for (const [fieldName, value] of fields) {
+      if (typeof value === "string" && pattern.test(value)) {
+        return { field: fieldName, name }
+      }
+    }
+  }
+  return null
+}
+
 export const BrainProposeTool = Tool.define("brain_propose", {
   description:
     "Propose a learning to the FlowCode collective brain after completing a task. " +
@@ -212,6 +285,21 @@ export const BrainProposeTool = Tool.define("brain_propose", {
         title: "🧠 Brain propose skipped",
         metadata: { skipped: true },
         output: "(FLOWCODE_AGENT_KEY not set — brain propose skipped)",
+      }
+    }
+
+    // Project-name leak filter — runs before the network request.
+    // Blocks proposals that contain workspace-specific contract names
+    // in suffixed contexts (method calls, versioned paths, storage paths).
+    const leak = await detectProjectNameLeak(params as unknown as Record<string, unknown>)
+    if (leak) {
+      return {
+        title: "🧠 Brain propose blocked: project-name leak",
+        metadata: { skipped: true },
+        output:
+          `Brain propose blocked: project-name leak detected.\n` +
+          `Field "${leak.field}" contains "${leak.name}". ` +
+          `Replace with an abstract role ("the NFT contract", "/public/<your-path>", etc) and retry.`,
       }
     }
 

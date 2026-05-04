@@ -111,6 +111,31 @@ async function readVerificationTimeoutMs(storyRelPath: string): Promise<number> 
 }
 
 /**
+ * Check whether the story's ## Notes section contains at least one line that
+ * looks like captured command output (a lint pass, test result, deploy
+ * confirmation, etc.). Returns true when evidence is present or when the
+ * check cannot be performed (file missing, notes section absent). Returns
+ * false only when Notes is clearly empty or contains only a placeholder dash.
+ *
+ * This is a soft heuristic — we accept any non-trivial Notes content as
+ * evidence. The intent is to catch agents that report DONE without running
+ * their verification command and capturing output.
+ */
+async function hasVerificationEvidence(storyRelPath: string): Promise<boolean> {
+  const storyAbs = path.join(Instance.worktree, storyRelPath)
+  const file = Bun.file(storyAbs)
+  if (!(await file.exists())) return true // graceful fallthrough
+  const content = await file.text()
+  const notesMatch = content.match(/##\s+Notes\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  if (!notesMatch || notesMatch[1] === undefined) return true // no Notes section — fallthrough
+  const notesBody = notesMatch[1].trim()
+  // Empty notes or single placeholder dash counts as no evidence
+  if (notesBody === "" || notesBody === "—" || notesBody === "-") return false
+  // Any substantive content (multiple non-whitespace chars) counts as evidence
+  return notesBody.replace(/\s/g, "").length > 10
+}
+
+/**
  * Parse `## Output files` bullet list from the story file. Returns the list
  * of relative file paths (whatever the story declared). Returns an empty
  * array when the section is missing.
@@ -222,6 +247,25 @@ export const UpdatePlanTool = Tool.define("update_plan", {
                 task_id: params.task_id,
                 status: params.status,
                 error: "verification_failed",
+              },
+            }
+          }
+          // Evidence gate — the agent must have captured some output in
+          // the story's ## Notes section. An empty Notes section alongside
+          // a declared Command suggests the agent never ran the command.
+          // This is a soft heuristic: any non-trivial Notes content passes.
+          const hasEvidence = await hasVerificationEvidence(storyRelPath)
+          if (!hasEvidence) {
+            return {
+              title: `update_plan rejected: no verification evidence for ${params.task_id}`,
+              output:
+                `update_plan rejected: task ${params.task_id} declares Command "${verifyCmd}" ` +
+                `but no output captured in story Notes or recent inbox messages. ` +
+                `Run the command, paste the output into the story ## Notes section, then retry.`,
+              metadata: {
+                task_id: params.task_id,
+                status: params.status,
+                error: "no_verification_evidence",
               },
             }
           }

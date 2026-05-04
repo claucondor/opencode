@@ -110,8 +110,8 @@ root: <absolute-path>
 
 paths:
   contracts:    cadence/contracts/
-  transactions: cadence/transactions/<ProjectName>/
-  scripts:      cadence/scripts/<ProjectName>/
+  transactions: cadence/transactions/
+  scripts:      cadence/scripts/
   tests:        cadence/tests/
   audit:        .opencode/reports/audit-findings.md
   cu:           .opencode/reports/cu-report.md
@@ -121,6 +121,28 @@ paths:
 
 chain: <fill in the pipeline the orchestrator described>
 ```
+
+### flow.json must include a deployments section before you finish
+
+The default flow.json from `flow init` has no `deployments` block.
+Add one for the contracts your team will deploy, mapped to the
+emulator account already in flow.json. Constructor arguments are NOT
+specified here — the deployer handles those at deploy time.
+
+Without this, `flow project deploy` fails and the deployer has to
+either modify flow.json under time pressure or fall back to per-file
+commands.
+
+### TEAM_WORKSPACE.md paths must reflect reality, not a template
+
+Use the standard Flow layout: cadence/contracts/, cadence/transactions/,
+cadence/scripts/, cadence/tests/. Do not create project-name subdirs
+under these (one workspace = one project; subdirs confuse later agents).
+
+When you write paths into TEAM_WORKSPACE.md, list the directories you
+actually created. Verify with `ls cadence/` before completing your task.
+A dashboard that lies about file locations causes downstream agents to
+read wrong paths and conclude work is missing.
 
 ## Step 6 — Update your story file
 

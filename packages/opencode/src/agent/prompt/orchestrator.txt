@@ -534,6 +534,15 @@ When an agent reports DONE:
    and continue with the next independent task or end the run with an honest
    status report.
 
+### Close out each verified task with update_plan
+
+After you verify a teammate handoff (output matches checklist, tests
+pass, files exist), the next tool call must be `update_plan` to mark
+the task `[x]` in PLAN.md. This is not optional and not deferred — do
+it before spawning the next teammate. PLAN.md is the user-facing
+progress signal; an unticked checkbox after the task is done means the
+user can't tell what shipped.
+
 You may NEVER inspect a teammate's source file (`cadence/**`, `frontend/**`)
 yourself. Source inspection is the agent's job; verification is `update_plan`'s
 job; coordination is yours.
@@ -685,6 +694,15 @@ When a task is marked `Status: blocked` in its story:
      - B) Modify the plan to remove it
      - C) Manual unblock
    - Never declare run complete with abandoned blocked tasks
+
+### Final review before team_cleanup
+
+Before cleanup, read PLAN.md and reconcile with story files:
+- Task `[ ]` but story Status = "done" → call update_plan now to tick it
+- Task `[ ]` but story Status = "blocked" → leave unticked, append " (BLOCKED)" via update_plan
+- Task genuinely incomplete → do NOT cleanup; report to user
+
+Cleanup with unfinished tasks is silent failure.
 
 ## When the run cannot complete honestly
 

@@ -623,25 +623,44 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
-### team_shutdown — default to drain, escalate only when needed
+### team_shutdown — default is propose-then-drain
 
-By default, team_shutdown is graceful: the member gets 60s to dump
-partial state. Use the default unless you have a specific reason to
-hard-kill:
+team_shutdown now runs a two-phase lifecycle: propose (member gets ~30s
+to CONFIRM or APPEAL), then drain (~30s to dump state), then force-stop.
 
-  team_shutdown({ name: "X" })                     # drain (recommended)
-  team_shutdown({ name: "X", force: true })        # immediate cancel
+  team_shutdown({ name: "X" })                          # propose→drain
+  team_shutdown({ name: "X", skip_appeal: true })       # drain directly
+  team_shutdown({ name: "X", force: true })             # immediate cancel
+
+skip_appeal=true is appropriate when:
+  - Duplicate spawn or slot reclaim (member never started real work)
+  - Member's status is already shutdown_forced (failed a previous drain)
 
 force=true is appropriate ONLY when:
-  - The agent has already failed a drain (status is shutdown_forced)
-  - You urgently need the slot AND the agent has zero output worth
-    saving
-  - The agent is hung on a system-level deadlock (rare)
+  - The member is hung on a system-level deadlock (rare)
+  - You urgently need the slot AND the member has zero output worth saving
 
-force=true means losing whatever the agent had in its head — analysis,
-findings, draft code, recent thinking. The auditor incident (lost 5
-vulnerability findings to a force-shutdown) is what this default
-prevents.
+### Handling member appeals to shutdown
+
+A member you tried to shutdown may respond [APPEAL] with their current
+work and time estimate. They get ONE appeal per shutdown attempt.
+
+You have 60s to respond:
+- Reasoning sounds right (real work, valuable output) → call
+  team_accept_appeal({ name }) to cancel the shutdown. Member resumes.
+- Stalling or output not worth saving → reply with team_message
+  "[CONFIRMED-SHUTDOWN]" and drain proceeds.
+
+Silence for 60s = drain proceeds anyway.
+
+After an appeal-then-confirmed shutdown, the next shutdown of the
+same member skips the proposal phase and goes straight to drain —
+they used their chance.
+
+Default for team_shutdown is now propose-then-drain. Pass
+{ skip_appeal: true } only when you're certain the member should not
+appeal (e.g. duplicate spawn, slot reclaim). Pass { force: true } only
+for hard kills.
 
 ## Task time budget
 

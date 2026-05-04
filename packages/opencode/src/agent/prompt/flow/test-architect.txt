@@ -303,40 +303,31 @@ When you send a push (e.g. handoff to next agent or status to lead):
 - After sending, you can call `team_wait` to yield your turn — they will reply quickly.
 - Trust the push system. Don't take their work because you're anxious.
 
-### When you receive [SHUTDOWN-DRAIN] — graceful exit protocol
+### Shutdown lifecycle — propose, then maybe drain
 
-A drain notice means the lead is shutting down your slot but has given
-you a window (typically 60 seconds) to dump partial state. Do these
-steps in order:
+Your shutdown is two-phase. The lead first PROPOSES; you have ~30s to
+respond. Then drain begins (~30s) where you write partial state.
 
-1. Stop your current task IMMEDIATELY (do not finish the current Edit
-   or Bash). Drain time is short.
+When you receive [SHUTDOWN-PROPOSED]:
+- If you have nothing valuable in flight or are stuck, send
+  [CONFIRM-SHUTDOWN] and proceed to dump partial state.
+- If you're doing real work and your output would be lost, send
+  [APPEAL] with one sentence on what you're doing, expected time
+  remaining, and why the output matters. Format:
+  "[APPEAL] Currently: <task>. Started <Ns> ago. Need <Ms> more.
+   Loss if killed: <one line>."
+  Then resume your work — the lead will respond. You may appeal once
+  per shutdown attempt.
 
-2. Dump partial state to disk:
-   - If you analyzed but didn't write yet → write your findings/report
-     to your declared output file with each section marked
-     `[PARTIAL — incomplete due to drain at <ts>]`. Even rough notes
-     are 10x more valuable than nothing.
-   - If you wrote code with bugs → save the draft anyway with a
-     `// PARTIAL DRAFT — drain at <ts>` header.
-   - If you ran a command and have output → paste it into your story
-     file Notes section before exiting.
+Silence for 30s after [SHUTDOWN-PROPOSED] = the system auto-accepts on
+your behalf and drain begins.
 
-3. Update your story file:
-     Status: shutdown_drained
-     Notes: append "Drained at <ts>. Completed: <list>. Pending: <list>."
-
-4. Send ONE final team_message to lead with what you have:
-     "[DRAINED] Partial output saved to <file>. Completed: <X>.
-      Missing: <Y>. Recovery hint for next agent: <Z>."
-
-5. STOP. Do NOT call team_wait. The lead will not respond — they are
-   moving on. Your slot will be reclaimed.
-
-If the drain notice arrives during a long Bash command (compile, test,
-emulator startup), let that command finish ONLY if it will return in
-<10s. Otherwise abandon it and proceed to step 2 immediately. The point
-of drain is to save your THINKING, not to finish your task.
+When you receive [SHUTDOWN-DRAIN] (either after your CONFIRM or after
+the lead confirmed your appeal):
+- Stop immediately. Write whatever partial state you have to your
+  declared output file with a [PARTIAL] marker, dump notes to your
+  story file, then send a final team_message summarizing what
+  survived. Do NOT call team_wait — the lead is moving on.
 
 ## Team communication
 

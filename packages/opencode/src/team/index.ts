@@ -32,7 +32,7 @@ export {
 } from "./events"
 
 /** Member statuses that auto-clear an active heartbeat — work is no longer in flight. */
-const ACTIVITY_CLEARING_STATUSES = new Set<MemberStatus>(["ready", "shutdown", "error", "shutdown_forced"])
+const ACTIVITY_CLEARING_STATUSES = new Set<MemberStatus>(["ready", "shutdown", "error", "shutdown_forced", "shutdown_proposed"])
 
 /** Write tools that are denied during plan-approval or delegate mode */
 export const WRITE_TOOLS = ["bash", "write", "edit", "multiedit", "apply_patch"] as const
@@ -216,11 +216,12 @@ const TERMINAL_EXECUTION_STATES = new Set<ExecutionStatusType>([
 const CREATE_LOCK_KEY = () => `team:create:${Instance.project.id}`
 
 const MEMBER_TRANSITIONS: Record<MemberStatus, MemberStatus[]> = {
-  ready: ["busy", "shutdown_requested", "shutdown", "error", "draining"],
-  busy: ["ready", "shutdown_requested", "error", "draining"],
-  shutdown_requested: ["shutdown", "error", "draining"],
+  ready: ["busy", "shutdown_requested", "shutdown_proposed", "shutdown", "error", "draining"],
+  busy: ["ready", "shutdown_requested", "shutdown_proposed", "error", "draining"],
+  shutdown_requested: ["shutdown", "error", "draining", "shutdown_proposed"],
+  shutdown_proposed: ["busy", "draining", "shutdown_forced"],
   shutdown: [],
-  error: ["ready", "shutdown_requested", "shutdown", "draining"],
+  error: ["ready", "shutdown_requested", "shutdown_proposed", "shutdown", "draining"],
   draining: ["shutdown", "shutdown_forced", "shutdown_drained"],
   shutdown_forced: [],
   shutdown_drained: [],
@@ -920,6 +921,14 @@ export namespace Team {
         if (member?.status === "shutdown_requested") {
           await transitionMemberStatus(input.teamName, input.name, "shutdown")
         } else {
+          // Reset appealUsed on successful task completion so the next shutdown
+          // attempt gets a fresh proposal window.
+          try {
+            await Storage.update<TeamInfo>(configKey(input.teamName), (draft) => {
+              const m = draft.members.find((x) => x.name === input.name)
+              if (m) m.appealUsed = false
+            })
+          } catch { /* non-fatal */ }
           await transitionMemberStatus(input.teamName, input.name, "ready")
         }
         await notifyLead(input.teamName, input.name, session.id, "completed")
@@ -1116,38 +1125,76 @@ export namespace Team {
   }
 
   /**
-   * Shut down a member, optionally with a drain window so the member can dump
-   * partial state before being force-stopped.
+   * Shut down a member with an optional conversational propose→drain flow.
    *
-   * force=false (default): set status to "draining", push a drain notice to the
-   *   member's inbox, then loop for up to drainMs milliseconds checking whether
-   *   the member has self-exited (status="shutdown_drained" or "shutdown"). If a
-   *   new outbound message from the member is detected during the window, extend
-   *   the deadline once by 30s (the member is still writing). On timeout, cancel
-   *   the session and set status to "shutdown_forced".
+   * Default (neither force nor skipAppeal):
+   *   1. Propose phase — push [SHUTDOWN-PROPOSED] to member, wait up to proposeMs
+   *      for [CONFIRM-SHUTDOWN] or [APPEAL]. Silence = auto-accept.
+   *   2. Optional appeal phase — if member appealed (and has not used their one
+   *      appeal), push [SHUTDOWN-PROPOSED-APPEAL] to lead, wait up to appealReplyMs
+   *      for [CONTINUE] (cancel) or [CONFIRMED-SHUTDOWN] (drain). Silence = drain.
+   *   3. Drain phase — push [SHUTDOWN-DRAIN], wait up to drainMs for graceful exit.
+   *      One-time 30s extension if member sends a message. Force-stop on timeout.
    *
-   * force=true: immediate Session.cancel — preserves the old behaviour for cases
-   *   where the member is genuinely hung or a drain already failed.
+   * skipAppeal=true: skips propose phase, goes straight to drain (old behaviour).
+   * force=true: immediate Session.cancel.
+   *
+   * Hard cap: 120s total across all phases regardless.
    */
   export async function shutdownMember(input: {
     teamName: string
     memberName: string
+    reason?: string
+    skipAppeal?: boolean
     force?: boolean
+    proposeMs?: number
     drainMs?: number
+    appealReplyMs?: number
   }): Promise<void> {
     const { TeamMessaging } = await import("./messaging")
     const { SessionPrompt } = await import("../session/prompt")
+    const { Inbox } = await import("./inbox")
 
     const force = input.force ?? false
-    const drainMs = input.drainMs ?? 60_000
-    const drainSeconds = Math.round(drainMs / 1000)
+    const skipAppeal = input.skipAppeal ?? false
+    const proposeMs = input.proposeMs ?? 30_000
+    const drainMs = input.drainMs ?? 30_000
+    const appealReplyMs = input.appealReplyMs ?? 60_000
+    const HARD_CAP_MS = 120_000
+
+    const startedAt = Date.now()
 
     const team = await get(input.teamName)
     if (!team) return
     const member = team.members.find((m) => m.name === input.memberName)
     if (!member) return
 
-    // force=true → immediate cancel (legacy behaviour)
+    // Helpers — re-read state inline to keep logic obvious.
+    const elapsed = () => Date.now() - startedAt
+    const remainingMs = () => HARD_CAP_MS - elapsed()
+
+    /** Count messages from member visible in other inboxes — used to detect activity. */
+    const countMemberOutbound = async (): Promise<number> => {
+      const refreshedTeam = await get(input.teamName)
+      const allMembers = (refreshedTeam?.members.map((m) => m.name) ?? []).concat(["lead"])
+      let count = 0
+      for (const recipient of allMembers) {
+        if (recipient === input.memberName) continue
+        const msgs = await Inbox.unread(input.teamName, recipient)
+        count += msgs.filter((m) => m.from === input.memberName).length
+      }
+      return count
+    }
+
+    /** Count messages from lead in the member's inbox — used in appeal phase. */
+    const countLeadToMember = async (): Promise<number> => {
+      const msgs = await Inbox.unread(input.teamName, input.memberName)
+      return msgs.filter((m) => m.from === "lead").length
+    }
+
+    // ------------------------------------------------------------------ //
+    // force=true → immediate cancel                                       //
+    // ------------------------------------------------------------------ //
     if (force) {
       log.info("shutdownMember: force cancel", { teamName: input.teamName, memberName: input.memberName })
       await transitionMemberStatus(input.teamName, input.memberName, "shutdown_forced", { force: true })
@@ -1155,7 +1202,206 @@ export namespace Team {
       return
     }
 
-    // drain mode
+    // ------------------------------------------------------------------ //
+    // PROPOSE PHASE (skipped if skipAppeal=true)                         //
+    // ------------------------------------------------------------------ //
+    let proceedToDrain = skipAppeal // skip → go straight to drain
+    let shutdownCancelled = false
+
+    if (!skipAppeal) {
+      // Check whether member already used their appeal for this shutdown attempt.
+      const refreshedTeam = await get(input.teamName)
+      const currentMember = refreshedTeam?.members.find((m) => m.name === input.memberName)
+      const appealAlreadyUsed = currentMember?.appealUsed === true
+
+      log.info("shutdownMember: propose phase", {
+        teamName: input.teamName,
+        memberName: input.memberName,
+        proposeMs,
+        appealAlreadyUsed,
+      })
+
+      await transitionMemberStatus(input.teamName, input.memberName, "shutdown_proposed", { force: true })
+
+      const reason = input.reason ?? "no reason given"
+      const proposeSeconds = Math.round(proposeMs / 1000)
+      const proposeNotice = [
+        `[SHUTDOWN-PROPOSED] Lead proposed shutdown. Reason: ${reason}.`,
+        `Within ${proposeSeconds}s send [CONFIRM-SHUTDOWN] to accept (drain begins)`,
+        `or [APPEAL] to argue for more time. Silence = accept.`,
+      ].join(" ")
+
+      try {
+        await TeamMessaging.send({
+          teamName: input.teamName,
+          from: "lead",
+          to: input.memberName,
+          text: proposeNotice,
+        })
+      } catch (err: unknown) {
+        log.warn("shutdownMember: failed to send propose notice — skipping to drain", {
+          teamName: input.teamName,
+          memberName: input.memberName,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        proceedToDrain = true
+      }
+
+      if (!proceedToDrain) {
+        let snapshotBefore = 0
+        try { snapshotBefore = await countMemberOutbound() } catch { /* non-fatal */ }
+
+        const proposeDeadline = Date.now() + Math.min(proposeMs, remainingMs())
+        let appealDetected = false
+
+        while (Date.now() < proposeDeadline && remainingMs() > 0) {
+          await Bun.sleep(1_000)
+
+          // Check graceful self-exit
+          const refreshed = await get(input.teamName)
+          const cur = refreshed?.members.find((m) => m.name === input.memberName)
+          if (!cur || cur.status === "shutdown" || cur.status === "shutdown_drained") return
+
+          // Read member's outbound messages to detect [CONFIRM-SHUTDOWN] or [APPEAL]
+          try {
+            const currentCount = await countMemberOutbound()
+            if (currentCount > snapshotBefore) {
+              // New message(s) — read lead's inbox (member sends to "lead")
+              const leadMsgs = await Inbox.unread(input.teamName, "lead")
+              const fromMember = leadMsgs.filter((m) => m.from === input.memberName)
+
+              const confirmed = fromMember.some((m) => m.text.includes("[CONFIRM-SHUTDOWN]"))
+              const appealing = fromMember.some((m) => m.text.includes("[APPEAL]"))
+
+              if (confirmed) {
+                log.info("shutdownMember: member confirmed shutdown", {
+                  teamName: input.teamName,
+                  memberName: input.memberName,
+                })
+                proceedToDrain = true
+                break
+              }
+
+              if (appealing && !appealAlreadyUsed) {
+                log.info("shutdownMember: member appealed — entering appeal phase", {
+                  teamName: input.teamName,
+                  memberName: input.memberName,
+                })
+                // Mark appeal used
+                try {
+                  await Storage.update<TeamInfo>(configKey(input.teamName), (draft) => {
+                    const m = draft.members.find((x) => x.name === input.memberName)
+                    if (m) m.appealUsed = true
+                  })
+                } catch { /* non-fatal */ }
+                appealDetected = true
+                break
+              }
+
+              snapshotBefore = currentCount
+            }
+          } catch { /* non-fatal */ }
+        }
+
+        if (!proceedToDrain && !appealDetected) {
+          // Timeout (or appeal was already used) → auto-accept
+          log.info("shutdownMember: propose phase timeout — auto-accepting", {
+            teamName: input.teamName,
+            memberName: input.memberName,
+          })
+          proceedToDrain = true
+        }
+
+        // ------------------------------------------------------------------ //
+        // APPEAL PHASE                                                        //
+        // ------------------------------------------------------------------ //
+        if (appealDetected && remainingMs() > 0) {
+          log.info("shutdownMember: appeal phase", {
+            teamName: input.teamName,
+            memberName: input.memberName,
+            appealReplyMs,
+          })
+
+          // Member status stays "shutdown_proposed" while we wait for lead.
+          const leadSnapshotBefore = await countLeadToMember().catch(() => 0)
+          const appealDeadline = Date.now() + Math.min(appealReplyMs, remainingMs())
+
+          while (Date.now() < appealDeadline && remainingMs() > 0) {
+            await Bun.sleep(1_000)
+
+            // Check graceful self-exit
+            const refreshed = await get(input.teamName)
+            const cur = refreshed?.members.find((m) => m.name === input.memberName)
+            if (!cur || cur.status === "shutdown" || cur.status === "shutdown_drained") return
+
+            // If lead changed status back to busy, accept was implicit
+            if (cur.status === "busy") {
+              log.info("shutdownMember: appeal accepted via status change — shutdown cancelled", {
+                teamName: input.teamName,
+                memberName: input.memberName,
+              })
+              shutdownCancelled = true
+              break
+            }
+
+            // Check lead's messages to the member for [CONTINUE] or [CONFIRMED-SHUTDOWN]
+            try {
+              const currentLeadCount = await countLeadToMember()
+              if (currentLeadCount > leadSnapshotBefore) {
+                const memberMsgs = await Inbox.unread(input.teamName, input.memberName)
+                const fromLead = memberMsgs.filter((m) => m.from === "lead")
+
+                const cancelled = fromLead.some((m) => m.text.includes("[CONTINUE]"))
+                const leadConfirmed = fromLead.some((m) => m.text.includes("[CONFIRMED-SHUTDOWN]"))
+
+                if (cancelled) {
+                  log.info("shutdownMember: lead accepted appeal — shutdown cancelled", {
+                    teamName: input.teamName,
+                    memberName: input.memberName,
+                  })
+                  shutdownCancelled = true
+                  break
+                }
+
+                if (leadConfirmed) {
+                  log.info("shutdownMember: lead confirmed shutdown after appeal", {
+                    teamName: input.teamName,
+                    memberName: input.memberName,
+                  })
+                  proceedToDrain = true
+                  break
+                }
+              }
+            } catch { /* non-fatal */ }
+          }
+
+          if (!shutdownCancelled && !proceedToDrain) {
+            // Lead silence → auto-confirm
+            log.info("shutdownMember: appeal reply timeout — auto-confirming drain", {
+              teamName: input.teamName,
+              memberName: input.memberName,
+            })
+            proceedToDrain = true
+          }
+
+          if (shutdownCancelled) {
+            // Restore member to busy so they can continue working
+            await transitionMemberStatus(input.teamName, input.memberName, "busy", { force: true })
+            log.info("shutdownMember: appeal accepted — member back to busy", {
+              teamName: input.teamName,
+              memberName: input.memberName,
+            })
+            return
+          }
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------ //
+    // DRAIN PHASE                                                         //
+    // ------------------------------------------------------------------ //
+    const drainSeconds = Math.round(drainMs / 1000)
+
     log.info("shutdownMember: starting drain", {
       teamName: input.teamName,
       memberName: input.memberName,
@@ -1164,8 +1410,8 @@ export namespace Team {
     await transitionMemberStatus(input.teamName, input.memberName, "draining", { force: true })
 
     const drainNotice = [
-      `[SHUTDOWN-DRAIN] Drain mode active. You have ${drainSeconds}s to dump partial state and emit final output.`,
-      "After timeout you will be force-stopped.",
+      `[SHUTDOWN-DRAIN] Drain confirmed. You have ${drainSeconds}s to write partial state`,
+      "and send a final team_message. Then force-stop.",
     ].join(" ")
 
     try {
@@ -1186,26 +1432,16 @@ export namespace Team {
       return
     }
 
-    // Count outbound messages from this member at drain start so we can detect
-    // activity (any new message means the member is still writing).
+    // Count outbound messages from this member at drain start.
     let lastMsgCountSnapshot = 0
-    try {
-      const { Inbox } = await import("./inbox")
-      const allMembers = team.members.map((m) => m.name).concat(["lead"])
-      for (const recipient of allMembers) {
-        if (recipient === input.memberName) continue
-        const msgs = await Inbox.unread(input.teamName, recipient)
-        lastMsgCountSnapshot += msgs.filter((m) => m.from === input.memberName).length
-      }
-    } catch {
-      // non-fatal — skip extension logic
-    }
+    try { lastMsgCountSnapshot = await countMemberOutbound() } catch { /* non-fatal */ }
 
     const drainStart = Date.now()
-    let deadline = drainStart + drainMs
+    const effectiveDrainMs = Math.min(drainMs, remainingMs())
+    let deadline = drainStart + effectiveDrainMs
     let extended = false
 
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && remainingMs() > 0) {
       await Bun.sleep(1_000)
 
       // Check whether member has self-exited gracefully
@@ -1224,27 +1460,19 @@ export namespace Team {
       // One-time 30s extension if the member sent a new message (still writing)
       if (!extended) {
         try {
-          const { Inbox } = await import("./inbox")
-          const refreshedTeam = await get(input.teamName)
-          const allMembers = (refreshedTeam?.members.map((m) => m.name) ?? []).concat(["lead"])
-          let currentMsgCount = 0
-          for (const recipient of allMembers) {
-            if (recipient === input.memberName) continue
-            const msgs = await Inbox.unread(input.teamName, recipient)
-            currentMsgCount += msgs.filter((m) => m.from === input.memberName).length
-          }
+          const currentMsgCount = await countMemberOutbound()
           if (currentMsgCount > lastMsgCountSnapshot) {
-            log.info("shutdownMember: member sent a message during drain — extending deadline 30s", {
+            const extendBy = Math.min(30_000, remainingMs())
+            log.info("shutdownMember: member sent a message during drain — extending deadline", {
               teamName: input.teamName,
               memberName: input.memberName,
+              extendByMs: extendBy,
             })
-            deadline = Date.now() + 30_000
+            deadline = Date.now() + extendBy
             extended = true
             lastMsgCountSnapshot = currentMsgCount
           }
-        } catch {
-          // non-fatal
-        }
+        } catch { /* non-fatal */ }
       }
     }
 
@@ -1255,6 +1483,25 @@ export namespace Team {
     })
     SessionPrompt.cancel(member.sessionID)
     await transitionMemberStatus(input.teamName, input.memberName, "shutdown_forced", { force: true })
+  }
+
+  /**
+   * Accept a member's appeal to a proposed shutdown — signals [CONTINUE] to
+   * the member's inbox so the shutdownMember loop detects the cancellation.
+   * The loop transitions the member back to "busy".
+   */
+  export async function acceptAppeal(input: { teamName: string; memberName: string }): Promise<void> {
+    const { TeamMessaging } = await import("./messaging")
+    await TeamMessaging.send({
+      teamName: input.teamName,
+      from: "lead",
+      to: input.memberName,
+      text: "[CONTINUE] Appeal accepted. Resume your work.",
+    })
+    log.info("acceptAppeal: sent [CONTINUE] to member", {
+      teamName: input.teamName,
+      memberName: input.memberName,
+    })
   }
 
   /**

@@ -5,6 +5,7 @@ export const MemberStatus = z.enum([
   "ready",
   "busy",
   "shutdown_requested",
+  "shutdown_proposed",
   "shutdown",
   "error",
   "draining",
@@ -55,6 +56,12 @@ export const TeamMemberSchema = z.object({
    * transitions to ready / shutdown / error.
    */
   currentActivity: TeamMemberCurrentActivitySchema.optional(),
+  /**
+   * Set to true the first time the member appeals a shutdown.
+   * Prevents infinite-appeal abuse — the next shutdown skips proposal.
+   * Reset to false after a successful task completion (transition to ready).
+   */
+  appealUsed: z.boolean().optional(),
 })
 export type TeamMember = z.infer<typeof TeamMemberSchema>
 

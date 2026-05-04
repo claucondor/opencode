@@ -827,17 +827,40 @@ export const TeamReadInboxTool = Tool.define("team_read_inbox", {
 })
 
 /**
- * Request a teammate to shut down. The teammate can approve or reject.
+ * Shut down a teammate — propose, then drain, then force-stop.
+ *
+ * Default flow (no flags):
+ *   1. Propose: member gets ~30s to [CONFIRM-SHUTDOWN] or [APPEAL].
+ *   2. If appeal: lead has ~60s to respond via team_accept_appeal or
+ *      team_message("[CONFIRMED-SHUTDOWN]"). Silence = drain proceeds.
+ *   3. Drain: member gets ~30s to dump state, then force-stop.
+ *
+ * skipAppeal=true: skip proposal, go straight to drain (old behaviour).
+ * force=true: immediate cancel — no proposal, no drain.
  */
 export const TeamShutdownTool = Tool.define("team_shutdown", {
   description:
-    "Request a teammate to shut down gracefully. The teammate receives the shutdown request " +
-    "and can wrap up current work before exiting. Shutdown is authoritative — once requested, " +
-    "the teammate will be transitioned to shutdown after processing the message. " +
-    "Only the team lead should use this.",
+    "Shut down a teammate via the propose→drain lifecycle. By default the member gets a " +
+    "30s window to CONFIRM or APPEAL before drain begins. Use skipAppeal=true when you are " +
+    "certain the member should not appeal (duplicate spawn, slot reclaim). Use force=true " +
+    "only for hard kills (hung, zero output worth saving). Only the team lead should use this.",
   parameters: z.object({
     name: z.string().describe("Name of the teammate to shut down"),
-    reason: z.string().optional().describe("Reason for the shutdown request"),
+    reason: z.string().optional().describe("Optional context sent to the member in the proposal notice"),
+    skip_appeal: z
+      .boolean()
+      .optional()
+      .describe(
+        "If true, skip the proposal phase and go straight to drain. " +
+          "Use for duplicate spawns or slot reclaims where appeal is not appropriate.",
+      ),
+    force: z
+      .boolean()
+      .optional()
+      .describe(
+        "If true, immediately cancel without proposal or drain. " +
+          "Use only when the member is hung or has already failed a drain.",
+      ),
   }),
   async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
     const teamInfo = await Team.findBySession(ctx.sessionID)
@@ -861,8 +884,6 @@ export const TeamShutdownTool = Tool.define("team_shutdown", {
       }
     }
 
-    const reason = params.reason ?? "The lead has requested you shut down."
-
     // Out-of-scope file warning — observability only, never blocks shutdown.
     if (member.prompt) {
       void auditMemberFiles({
@@ -873,50 +894,90 @@ export const TeamShutdownTool = Tool.define("team_shutdown", {
       })
     }
 
-    // Transition to shutdown_requested BEFORE sending the message.
-    // This ensures autoWake's .then() handler sees the correct status
-    // when the auto-woken loop completes.
-    await Team.transitionMemberStatus(teamInfo.team.name, params.name, "shutdown_requested")
-
     await Bus.publish(TeamEvent.ShutdownRequest, {
       teamName: teamInfo.team.name,
       memberName: params.name,
     })
 
-    // Send the shutdown message — this triggers autoWake which starts
-    // a new prompt loop. When that loop ends, the .then() handler
-    // sees shutdown_requested and transitions to shutdown.
-    // If the send fails, fall back to direct shutdown since there's
-    // no loop that will trigger the transition.
-    try {
-      await TeamMessaging.send({
-        teamName: teamInfo.team.name,
-        from: "lead",
-        to: params.name,
-        text: [
-          `SHUTDOWN REQUEST: ${reason}`,
-          "",
-          "Please wrap up your current work:",
-          "1. Summarize your findings and send them to the lead.",
-          "2. Stop working after sending your summary.",
-        ].join("\n"),
-      })
-    } catch {
-      await Team.transitionMemberStatus(teamInfo.team.name, params.name, "shutdown")
-    }
+    // Fire-and-forget the conversational shutdown loop.
+    // The loop handles all phases (propose, appeal, drain) asynchronously.
+    void Team.shutdownMember({
+      teamName: teamInfo.team.name,
+      memberName: params.name,
+      reason: params.reason,
+      skipAppeal: params.skip_appeal,
+      force: params.force,
+    })
 
-    if (member.status === "busy") {
-      await Team.cancelMember(teamInfo.team.name, params.name)
-    }
+    const modeNote = params.force
+      ? "force=true — immediate cancel, no drain."
+      : params.skip_appeal
+        ? "skipAppeal=true — skipping proposal, drain will begin immediately."
+        : "Propose phase started — member has ~30s to CONFIRM or APPEAL."
 
     return {
-      title: `Shutdown requested: ${params.name}`,
+      title: `Shutdown initiated: ${params.name}`,
       output: [
-        `Shutdown request sent to "${params.name}". They will wrap up current work and stop.`,
-        "Shutdown is asynchronous — do NOT call team_shutdown again or retry. The transition will complete on its own.",
-        "Once ALL teammates are shut down, you must call team_cleanup manually to release team resources.",
+        `Shutdown initiated for "${params.name}". ${modeNote}`,
+        "",
+        params.force
+          ? "The member has been force-cancelled."
+          : "Shutdown runs asynchronously. Do NOT call team_shutdown again for this member.",
+        "If the member appeals and their reasoning is sound, call team_accept_appeal to cancel the shutdown.",
+        "Once ALL teammates are shut down, call team_cleanup to release team resources.",
       ].join("\n"),
-      metadata: {},
+      metadata: { teamName: teamInfo.team.name, memberName: params.name },
+    }
+  },
+})
+
+/**
+ * Accept a teammate's appeal to a shutdown proposal, cancelling the shutdown.
+ * The teammate's [APPEAL] message must be pending (status = shutdown_proposed).
+ * Sending [CONTINUE] unblocks the shutdownMember loop which transitions the
+ * member back to "busy".
+ */
+export const TeamAcceptAppealTool = Tool.define("team_accept_appeal", {
+  description:
+    "Accept a teammate's appeal to a shutdown proposal, cancelling the pending shutdown. " +
+    "Use this when the member's [APPEAL] message is compelling and the output is worth saving. " +
+    "The member returns to 'busy' and resumes their work. " +
+    "Only the team lead should call this, and only while the member's status is 'shutdown_proposed'.",
+  parameters: z.object({
+    name: z.string().describe("Name of the teammate whose appeal to accept"),
+  }),
+  async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+    const teamInfo = await Team.findBySession(ctx.sessionID)
+    if (!teamInfo || teamInfo.role !== "lead") {
+      return { title: "Error", output: "Only the team lead can accept appeals.", metadata: {} }
+    }
+
+    const member = teamInfo.team.members.find((m) => m.name === params.name)
+    if (!member) {
+      return {
+        title: "Error",
+        output: `Teammate "${params.name}" not found in team "${teamInfo.team.name}".`,
+        metadata: {},
+      }
+    }
+    if (member.status !== "shutdown_proposed") {
+      return {
+        title: "No pending appeal",
+        output: `Teammate "${params.name}" is not in shutdown_proposed state (current: ${member.status}). Nothing to accept.`,
+        metadata: {},
+      }
+    }
+
+    await Team.acceptAppeal({ teamName: teamInfo.team.name, memberName: params.name })
+
+    return {
+      title: `Appeal accepted: ${params.name}`,
+      output: [
+        `[CONTINUE] sent to "${params.name}". The pending shutdown is cancelled.`,
+        "The shutdownMember loop will transition them back to 'busy' within a few seconds.",
+        "They will resume their work where they left off.",
+      ].join("\n"),
+      metadata: { teamName: teamInfo.team.name, memberName: params.name },
     }
   },
 })

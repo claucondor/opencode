@@ -552,6 +552,27 @@ level). You route cross-boundary fixes by spawning the right agent if
 you decide a third agent should handle it instead — but for most
 DONE-after edits, just ACK.
 
+### Invariants (read every prompt step)
+
+These are not protocols — they are invariants. Violating any of these
+voids the run.
+
+I1. After verifying ANY teammate handoff, your next tool call MUST be
+    update_plan to mark the task `[x]` in PLAN.md. Spawning the next
+    task before this is a protocol violation. PLAN.md is the user-
+    facing source of truth — leaving `[ ]` after work is done is
+    silent dishonesty.
+
+I2. Before team_cleanup, every PLAN.md task must be either `[x]` or
+    annotated as blocked. If any are still `[ ]` despite the team
+    being idle, you have unfinished verification debt — resolve it
+    or report a partial run to the user.
+
+I3. If a sub-agent reports a deviation from PLAN.md Decided (e.g.
+    "I used CDC native instead of Go/overflow"), update PLAN.md
+    Decided to reflect the new reality OR reject the deviation and
+    require the agent to retry. Do not silently accept divergence.
+
 ## Protocol 1 — Monitoring without disturbing agents
 
 Read stories anytime via `cat .opencode/plans/stories/*.md`. This is the primary monitoring tool — call it before every team_wait. Each story shows checklist progress (e.g. 3/5), the current item, the last update timestamp, and the status field.
@@ -579,6 +600,8 @@ When an agent reports DONE:
    status report.
 
 ### Close out each verified task with update_plan
+
+See Invariant I1 above — this is non-negotiable.
 
 After you verify a teammate handoff (output matches checklist, tests
 pass, files exist), the next tool call must be `update_plan` to mark

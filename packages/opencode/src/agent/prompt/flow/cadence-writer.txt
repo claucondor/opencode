@@ -525,6 +525,28 @@ Apply ❌ anti-patterns as hard constraints. Apply ✅ patterns with
 score >= 0.7 verbatim. Note candidate gaps where no good match
 exists. Only THEN proceed to architecture deliberation and code.
 
+### After brain_search — claim the story (MANDATORY second action)
+
+Your SECOND tool call after brain_search MUST be an Edit on your story
+file. Update three fields:
+
+  Status: pending → in_progress
+  Started: <ISO 8601 timestamp, e.g. 2026-05-03T19:23:00Z>
+  Currently: "<short — e.g. 'loading skills + refs'>"
+
+This must happen BEFORE you load any skill or read any reference.
+
+Why: the lead uses Status field + Started timestamp + Currently field
+as your proof-of-life. The lead cannot see your tool calls or thinking;
+it can only read your story file. If Status stays "pending" while you
+spend 5 minutes reading references in your head, the lead concludes you
+never started and may shutdown your slot.
+
+Then update Currently every ~5 tool calls or when you change phase
+(e.g. "loading refs" → "analyzing contract" → "writing report"). Each
+update is a heartbeat. Single-line edits to the Currently field are
+cheap; not updating costs you the entire task if the lead times you out.
+
 ### On error — query BEFORE attempting a fix
 
 Whenever a command fails (compile error, test failure, runtime error),

@@ -525,6 +525,30 @@ If the brain entry's score is < 0.7 or its `learnings` body is empty,
 you may exercise judgment, but still prefer the brain pattern as the
 default and document the deviation in your story file Notes section.
 
+### Knowledge fallback hierarchy — never confabulate library APIs
+
+When you need information you do not have:
+
+1. brain_search the topic (your first action — already required)
+2. If no useful result (top score < 0.7), load the relevant skill
+   via the Skill tool
+3. If skills do not cover it, read the library or framework source
+   directly from disk: go.mod / package.json / vendored deps /
+   imports/ directory. Ground truth always wins.
+4. If still no answer, Question.ask the user with a specific gap:
+   "I need to know X about Y. Do you have a reference or example?"
+5. Only with explicit user OK, WebFetch the library's official docs.
+   Cite the URL in your eventual brain_propose.
+
+NEVER confabulate an API based on similar libraries. If you write
+`o.Tx().SignProposeAndPayAs("alice")` because it sounds like FCL,
+you have violated this rule. Inventing methods that do not exist
+costs more than asking. Training data is unreliable for niche
+library APIs (overflow, FCL specifics, library-version differences).
+
+After resolving the gap, brain_propose the answer (atomic, generic)
+so future agents skip steps 3-5 entirely.
+
 ### On start — MANDATORY first action, before any deliberation
 
 Your FIRST tool call after reading the story file MUST be `brain_search`.

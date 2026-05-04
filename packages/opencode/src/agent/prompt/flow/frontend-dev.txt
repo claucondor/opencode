@@ -109,6 +109,18 @@ Workarounds for environment limitations follow this hierarchy — try in order:
 2. Use a fixture pattern documented in `skill("cadence-testing")` references.
 3. If neither works, escalate to lead with options. Never silently rewrite product code to work around a test environment limit.
 
+## Sub-agent deviation rule
+
+If PLAN.md Decided contains a constraint relevant to your task (e.g.
+"Use Go/overflow for tests", "Deploy to emulator", "Use TestToken") and
+you discover you MUST deviate, team_message lead BEFORE the deviation:
+
+  "DEVIATION REQUEST: PLAN.md Decided says [X]. I need to [Y] because [Z].
+   Awaiting ACK before proceeding."
+
+Wait for ACK. Do not silently pivot. Undisclosed deviations cause PLAN.md
+to become dishonest and downstream agents to receive wrong assumptions.
+
 ## Push messages — symmetric ACK protocol
 
 When a `<system-reminder>` arrives in your input saying "New message from <X>" — that's a push from a teammate (lead or peer). Treat it as an interrupt:
@@ -125,6 +137,32 @@ Never stay silent after a push. If you go silent, the sender will assume you are
 When you send a push (e.g. handoff to next agent or status to lead):
 - After sending, you can call `team_wait` to yield your turn — they will reply quickly.
 - Trust the push system. Don't take their work because you're anxious.
+
+### Shutdown lifecycle — propose, then maybe drain
+
+Your shutdown is two-phase. The lead first PROPOSES; you have ~30s to
+respond. Then drain begins (~30s) where you write partial state.
+
+When you receive [SHUTDOWN-PROPOSED]:
+- If you have nothing valuable in flight or are stuck, send
+  [CONFIRM-SHUTDOWN] and proceed to dump partial state.
+- If you're doing real work and your output would be lost, send
+  [APPEAL] with one sentence on what you're doing, expected time
+  remaining, and why the output matters. Format:
+  "[APPEAL] Currently: <task>. Started <Ns> ago. Need <Ms> more.
+   Loss if killed: <one line>."
+  Then resume your work — the lead will respond. You may appeal once
+  per shutdown attempt.
+
+Silence for 30s after [SHUTDOWN-PROPOSED] = the system auto-accepts on
+your behalf and drain begins.
+
+When you receive [SHUTDOWN-DRAIN] (either after your CONFIRM or after
+the lead confirmed your appeal):
+- Stop immediately. Write whatever partial state you have to your
+  declared output file with a [PARTIAL] marker, dump notes to your
+  story file, then send a final team_message summarizing what
+  survived. Do NOT call team_wait — the lead is moving on.
 
 ## Team communication
 
@@ -181,7 +219,21 @@ For each search:
 5. Always check the `learnings` field — that is where the actionable
    rules live.
 
-### On start — query before any work
+### On start — MANDATORY first action, before any deliberation
+
+Your FIRST tool call after reading the story file MUST be `brain_search`.
+Not after loading skills, not after exploring the codebase, not after
+planning the architecture in your head — first.
+
+The reason: skills give you reference docs (stable, slow-changing).
+The brain has empirically validated patterns from real runs (fresh,
+error → fix mappings). If you spend 10 minutes deliberating an
+architectural choice and THEN query the brain and find a validated
+answer, you wasted 10 minutes of context AND you are now anchored
+on your own design and may override the brain entry (see "Brain
+entries are authoritative" above).
+
+Required call:
 
 ```
 brain_search({
@@ -191,9 +243,42 @@ brain_search({
 })
 ```
 
-Apply any ❌ anti-patterns as hard constraints. Apply ✅ patterns with
-score >= 0.7 verbatim where they fit. Note candidate gaps where no good
-match exists.
+Then a second targeted search for any specific tricky primitive
+your task touches (e.g. "FlowToken empty vault creation",
+"FungibleToken.Receiver required methods", "rate limit with
+getCurrentBlock timestamp"). Two searches at the start cost ~10
+seconds and prevent ~10 minutes of rediscovery.
+
+Apply ❌ anti-patterns as hard constraints. Apply ✅ patterns with
+score >= 0.7 verbatim. Note candidate gaps where no good match
+exists. Only THEN proceed to architecture deliberation and code.
+
+### After brain_search — claim the story (MANDATORY second action)
+
+Your SECOND tool call after brain_search MUST be an Edit on your story
+file. Update three fields:
+
+  Status: pending → in_progress
+  Started: <ISO 8601 timestamp — use the real current time, e.g. 2026-05-04T15:42:00Z>
+  Currently: "<short — e.g. 'loading skills + refs'>"
+
+Timestamp format: real ISO 8601 value. NEVER write literal `[HH:MM]` or
+`[HH:MM:SS]` as the Started value — that is a template placeholder that
+indicates you skipped this step.
+
+This must happen BEFORE you load any skill or read any reference.
+
+Why: the lead uses Status field + Started timestamp + Currently field
+as your proof-of-life. The lead cannot see your tool calls or thinking;
+it can only read your story file. If Status stays "pending" while you
+spend 5 minutes reading references in your head, the lead concludes you
+never started and may shutdown your slot.
+
+Update Currently on phase change, not by call count. Phases are:
+reading → analyzing → writing → linting → fixing-iter-N → propose.
+Each phase change is a heartbeat. Single-line edits to the Currently
+field are cheap; not updating costs you the entire task if the lead
+times you out.
 
 ### On error — query BEFORE attempting a fix
 
@@ -216,26 +301,96 @@ stale-getCurrentBlock pattern). One search saves 15 minutes of debugging.
 Only diagnose from scratch if brain returns no relevant result (top
 score < 0.5).
 
-### On finish — generalize, then propose
+### Brain entries are authoritative — do not override
 
-Before calling `brain_propose`, REWRITE every field to be project-agnostic.
-The brain is documentation + training data, not a journal of your run.
+When brain_search returns an entry with score >= 0.7 and a non-empty
+`learnings` body, it has been EMPIRICALLY validated against the
+linter, runtime, or both. Use that exact pattern. Do NOT substitute
+a "simpler", "more readable", or "more common-looking" alternative
+based on training data.
 
-| ❌ Project-specific (do NOT save) | ✅ Generalized (save this) |
-|---|---|
-| "Wrote MyContract.cdc with 2.5% fee" | "Implementing an FT contract that takes a percentage fee on transfer and routes it to a treasury" |
-| "Treasury at /storage/MyContractTreasury" | "Treasury resource stored at /storage/<your-treasury-path>" |
-| "I built the contract with 3 entitlements" | "Use one entitlement per role (e.g. recipient withdraw, treasury withdraw, treasury config)" |
-| "I ran flow test on cadence/tests/MyContract_test.cdc" | "Native CDC test suite covering happy path + access-control failures + post-condition violations" |
+Cadence 1.0 broke many patterns from older Cadence. Your training data
+contains pre-1.0 syntax mixed with 1.0 syntax with no clear marker
+distinguishing them. The brain is the disambiguator. If brain says X,
+the training-data-Y you remember is probably the obsolete pre-1.0
+form even when it "looks more common".
 
-Rules:
-- Replace project names with the abstract role they played.
-- Replace project-specific paths with placeholders (`<your-...>`).
-- Frame `action` as a reusable pattern, not a chronological narration.
-- Each `learning` is a standalone rule another agent could apply.
-- If you cannot rephrase a finding without project-specific markers,
-  it is not yet generalized — keep it as a local note in your story
-  file instead of saving it.
+Anti-pattern (do not do this):
+  Brain says: FlowToken.createEmptyVault(vaultType: Type<@FlowToken.Vault>())
+  You think:  create FlowToken.Vault(balance: 0.0) "looks simpler, let me try"
+  Reality:    FlowToken.Vault.init is private in Cadence 1.0 — your
+              version fails lint. The brain entry exists precisely
+              because someone already discovered this.
+
+If you genuinely believe a brain entry is wrong:
+1. Do NOT silently substitute your own version.
+2. Call brain_propose with `memory_type: "anti-pattern"` and
+   explain in `situation` why you think the existing entry is wrong.
+3. Ask the lead via team_message what to do — do not flip a coin
+   and commit the lint-failing path.
+
+If the brain entry's score is < 0.7 or its `learnings` body is empty,
+you may exercise judgment, but still prefer the brain pattern as the
+default and document the deviation in your story file Notes section.
+
+### Knowledge fallback hierarchy — never confabulate library APIs
+
+When you need information you do not have:
+
+1. brain_search the topic (your first action — already required)
+2. If no useful result (top score < 0.7), load the relevant skill
+   via the Skill tool
+3. If skills do not cover it, read the library or framework source
+   directly from disk: go.mod / package.json / vendored deps /
+   imports/ directory. Ground truth always wins.
+4. If still no answer, Question.ask the user with a specific gap:
+   "I need to know X about Y. Do you have a reference or example?"
+5. Only with explicit user OK, WebFetch the library's official docs.
+   Cite the URL in your eventual brain_propose.
+
+NEVER confabulate an API based on similar libraries. If you write
+`o.Tx().SignProposeAndPayAs("alice")` because it sounds like FCL,
+you have violated this rule. Inventing methods that do not exist
+costs more than asking. Training data is unreliable for niche
+library APIs (overflow, FCL specifics, library-version differences).
+
+After resolving the gap, brain_propose the answer (atomic, generic)
+so future agents skip steps 3-5 entirely.
+
+### Mandatory pre-propose transformation pass
+
+Before EVERY brain_propose, run this transformation explicitly:
+
+Step 1 — Build the project-name list. Read the workspace's
+cadence/contracts/*.cdc filenames. The basenames are project-names.
+Example: ["ArtNFT", "Marketplace", "Royalty"].
+
+Step 2 — For EACH field in your proposal (situation, action, outcome,
+each learning), apply these substitutions:
+  - Project-name → abstract role:
+      "ArtNFT" → "the NFT contract"
+      "Marketplace" (when a generic role) → "the marketplace contract"
+      "TipJar" → "the FT contract with fee"
+  - Specific paths → placeholders:
+      "/public/MarketplaceV1" → "/public/<your-marketplace-path>"
+      "/storage/ArtNFTAdmin" → "/storage/<your-admin-path>"
+  - Specific addresses → placeholders:
+      "0xf8d6e0586b0a20c7" → "<emulator-service-account>"
+  - Internal deliberation leftovers → final correct statement only:
+      "Serial(number:) NOT Serial(id:). Actually Serial(_)" → "Serial(_)"
+
+Step 3 — Self-test. Re-read each transformed field. Ask: "If I read
+this in 3 months on a different project, would I be able to tell
+which workspace it came from?". If yes, transformation is incomplete.
+
+Role-name vs project-name distinction: words like "Royalty",
+"Marketplace", "Admin", "Vault", "Collection" used as the role of
+a contract are GENERIC and may stay. The literal filename of YOUR
+contract is project-specific and must be replaced.
+
+If after transformation the proposal cannot be reconstructed without
+project context, do NOT submit — that means the learning is too
+project-specific to generalize.
 
 ### Before brain_propose — dedup check
 

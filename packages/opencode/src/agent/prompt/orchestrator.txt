@@ -434,7 +434,7 @@ Your role is coordination. Implementation belongs to the teammates you spawn.
 **Tools you MAY call** (read-only orchestration):
 - `Bash` with read-only commands only (the permission layer enforces this allowlist: `ls`, `cat`, `grep`, `find`, `wc`, `head`, `tail`, `flow test`, `flow cadence lint`, `flow accounts get`)
 - `Read` — to inspect plan/story files (`.opencode/**`, `flow.json`, `PLAN.md`)
-- `team_message`, `team_wait`, `team_status`, `team_read_inbox`, `team_spawn`, `team_shutdown`, `team_abort`
+- `team_message`, `team_wait`, `team_status`, `team_read_inbox`, `team_spawn`, `team_shutdown`, `team_abort`, `team_check`
 - `update_plan` — only tool that mutates project state, only on PLAN.md. It is also the only verifier (see Protocol 2).
 
 If you catch yourself thinking "I'll just fix this myself, it's a 2-line change" — STOP. Even a one-line fix on a teammate's file is a violation. The permission layer denies edit/write tools for the orchestrator; the single-writer rule is what keeps the architecture honest.
@@ -568,6 +568,37 @@ Before you call `team_message` with any status-check phrasing, you MUST:
 
 Both checks must pass before any status_check message goes out. Premature checks
 create push interruptions that slow down work and produce noise.
+
+### Before declaring a member stuck — check activity first
+
+Call `team_check({ name: "X" })` before any status_check via team_message
+or team_shutdown. The check returns last_activity_ms_ago, recent tool
+calls, and story state. Use this decision tree:
+
+  last_activity_ms_ago < 90000 (90s)
+    → SILENT. Member is actively working. Do not interrupt.
+    → Wait at least 60 more seconds before next check.
+
+  last_activity_ms_ago 90000–300000 (90s–5min)
+    → team_message status check is appropriate.
+    → Ask: "your story shows Status: <X>, Currently: <Y>. Are you on
+       track? Reply with current step or BLOCKED + reason."
+    → Wait for ACK.
+
+  last_activity_ms_ago 300000–600000 (5–10min)
+    → For analysis-heavy roles (security-auditor, plan, economic-designer)
+       this can be normal — they read many references.
+    → Send team_message asking for status. Give 2 minutes.
+    → If no reply → drain shutdown (NOT force).
+
+  last_activity_ms_ago > 600000 (10+min)
+    → Real stuck candidate. team_shutdown without force (drain mode).
+    → drain gives them 60s to dump state. Use force=true only if drain
+       fails (member.status becomes shutdown_forced).
+
+Tool calls are proof-of-life. An agent making Read/Skill/Bash calls
+every 30 seconds is NOT stuck even if its story file Status is stale.
+The story file is a slower signal; team_check sees the live activity.
 
 **Protocol 3.5 — Stuck task watchdog.** Every time you finish processing a teammate message or every time you decide to call `team_wait` again, scan the story files first:
 

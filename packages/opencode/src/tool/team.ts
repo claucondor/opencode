@@ -1,5 +1,6 @@
 import z from "zod"
 import path from "path"
+import fs from "fs/promises"
 import { Tool } from "./tool"
 import { Team, TeamTasks, WRITE_TOOLS, auditMemberFiles, type TeamTask } from "../team"
 import { TeamMessaging } from "../team/messaging"
@@ -10,6 +11,7 @@ import { Provider } from "../provider/provider"
 import { Instance } from "../project/instance"
 import { Bus } from "../bus"
 import { TeamEvent } from "../team/events"
+import { Global } from "../global"
 
 /**
  * Create a new agent team. Only the lead session should call this.
@@ -1225,6 +1227,203 @@ export const TeamAbortTool = Tool.define("team_abort", {
         report +
         cleanupNote,
       metadata: successMetadata,
+    }
+  },
+})
+
+/**
+ * Check a teammate's live activity — last file-system activity age, recent tool
+ * calls, and story file state. Call this BEFORE any status-check message or
+ * shutdown to avoid interrupting an agent that is actively working.
+ */
+export const TeamCheckTool = Tool.define("team_check", {
+  description:
+    "Check a teammate's live activity state — last tool call timestamp, recent tool calls, " +
+    "and parsed story file fields (Status, Currently). Use this BEFORE sending a status-check " +
+    "team_message or calling team_shutdown to verify the member is actually stuck, not just " +
+    "running many sequential tool calls without updating their story file.",
+  parameters: z.object({
+    name: z.string().describe("Name of the teammate to inspect"),
+  }),
+  async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+    const teamInfo = await Team.findBySession(ctx.sessionID)
+    if (!teamInfo || teamInfo.role !== "lead") {
+      return { title: "Error", output: "Only the team lead can use team_check.", metadata: {} }
+    }
+
+    const member = teamInfo.team.members.find((m) => m.name === params.name)
+    if (!member) {
+      return {
+        title: "Error",
+        output: `Teammate "${params.name}" not found in team "${teamInfo.team.name}".`,
+        metadata: {},
+      }
+    }
+
+    const sessionID = member.sessionID
+    const storageBase = path.join(Global.Path.data, "storage")
+    const msgDir = path.join(storageBase, "message", sessionID)
+
+    // --- Gather message files and compute last activity ---
+    let lastActivityMs: number | undefined
+    const recentToolCalls: Array<{ tool: string; state: string; ts: number }> = []
+
+    try {
+      const entries = await fs.readdir(msgDir)
+      // Each entry is "<msgID>.json"
+      const jsonFiles = entries.filter((e) => e.endsWith(".json")).map((e) => path.join(msgDir, e))
+
+      // Stat all files to find the most recently touched one
+      const stats = await Promise.all(
+        jsonFiles.map((f) =>
+          fs.stat(f).then((s) => ({ file: f, mtimeMs: s.mtimeMs })).catch(() => null),
+        ),
+      )
+      const validStats = stats.filter((s): s is { file: string; mtimeMs: number } => s !== null)
+      if (validStats.length > 0) {
+        lastActivityMs = Math.max(...validStats.map((s) => s.mtimeMs))
+      }
+
+      // Sort by mtime descending to read most recent messages first
+      validStats.sort((a, b) => b.mtimeMs - a.mtimeMs)
+
+      // Collect tool calls from part files of the most recent messages
+      for (const { file } of validStats.slice(0, 5)) {
+        if (recentToolCalls.length >= 3) break
+        try {
+          const msgJson = await Bun.file(file).json()
+          const msgID: string = msgJson.id
+          if (!msgID) continue
+          const partDir = path.join(storageBase, "part", msgID)
+          let partEntries: string[]
+          try {
+            partEntries = await fs.readdir(partDir)
+          } catch {
+            continue
+          }
+          const partFiles = partEntries.filter((e) => e.endsWith(".json")).map((e) => path.join(partDir, e))
+          // Stat parts to sort by mtime descending
+          const partStats = await Promise.all(
+            partFiles.map((f) =>
+              fs.stat(f).then((s) => ({ file: f, mtimeMs: s.mtimeMs })).catch(() => null),
+            ),
+          )
+          const validParts = partStats
+            .filter((s): s is { file: string; mtimeMs: number } => s !== null)
+            .sort((a, b) => b.mtimeMs - a.mtimeMs)
+
+          for (const { file: partFile, mtimeMs } of validParts) {
+            if (recentToolCalls.length >= 3) break
+            try {
+              const part = await Bun.file(partFile).json()
+              if (part.type === "tool" && part.tool) {
+                recentToolCalls.push({
+                  tool: String(part.tool),
+                  state: String(part.state?.status ?? "unknown"),
+                  ts: mtimeMs,
+                })
+              }
+            } catch {
+              // skip unreadable part
+            }
+          }
+        } catch {
+          // skip unreadable message
+        }
+      }
+    } catch {
+      // msgDir may not exist if member is brand new
+    }
+
+    const now = Date.now()
+    const lastActivityMsAgo = lastActivityMs !== undefined ? now - lastActivityMs : undefined
+
+    // --- Parse story file ---
+    let storyStatus: string | undefined
+    let storyCurrently: string | undefined
+    let storyUpdated: string | undefined
+
+    const storyGlob = new Bun.Glob(".opencode/plans/stories/*.md")
+    try {
+      const allStories = await Array.fromAsync(
+        storyGlob.scan({ cwd: Instance.worktree, absolute: true }),
+      )
+      // Match story file that contains the member name
+      for (const storyPath of allStories) {
+        try {
+          const content = await Bun.file(storyPath).text()
+          if (!content.includes(params.name) && !path.basename(storyPath).toLowerCase().includes(params.name.toLowerCase())) {
+            // Also try matching the agent name for confirmation
+            if (!content.includes(member.agent)) continue
+          }
+          const statusMatch = content.match(/\*\*Status:\*\*\s*(.+)/)
+          const currentlyMatch = content.match(/\*\*Currently:\*\*\s*(.+)/)
+          const updatedMatch = content.match(/\*\*Updated:\*\*\s*(.+)/)
+          if (statusMatch?.[1]) {
+            storyStatus = statusMatch[1].trim()
+            storyCurrently = currentlyMatch?.[1]?.trim()
+            storyUpdated = updatedMatch?.[1]?.trim()
+            break
+          }
+        } catch {
+          // skip unreadable story
+        }
+      }
+    } catch {
+      // no stories directory
+    }
+
+    // --- Format output ---
+    const fmtAgo = (ms: number): string => {
+      if (ms < 1000) return `${ms}ms`
+      const s = Math.round(ms / 1000)
+      if (s < 60) return `${s}s`
+      const m = Math.floor(s / 60)
+      const rem = s % 60
+      return rem > 0 ? `${m}m${rem}s` : `${m}m`
+    }
+
+    const activityLine =
+      lastActivityMsAgo !== undefined
+        ? `Last activity: ${fmtAgo(lastActivityMsAgo)} ago`
+        : "Last activity: unknown (no session storage found)"
+
+    const toolLines =
+      recentToolCalls.length > 0
+        ? recentToolCalls.map((tc) => `  - ${tc.tool} (${tc.state}) at ${new Date(tc.ts).toISOString()}`)
+        : ["  (no recent tool calls found)"]
+
+    const storyLines = [
+      storyStatus ? `  Status: ${storyStatus}` : "  Status: (not found)",
+      storyCurrently ? `  Currently: ${storyCurrently}` : undefined,
+      storyUpdated ? `  Updated: ${storyUpdated}` : undefined,
+    ].filter(Boolean) as string[]
+
+    const output = [
+      `Teammate: ${params.name} (${member.agent}) — team status: ${member.status}`,
+      activityLine,
+      "",
+      "Recent tool calls (most recent first):",
+      ...toolLines,
+      "",
+      "Story file state:",
+      ...storyLines,
+    ].join("\n")
+
+    const metadata = {
+      name: params.name,
+      status: member.status,
+      last_activity_ms_ago: lastActivityMsAgo,
+      recent_tool_calls: recentToolCalls,
+      story_status: storyStatus,
+      story_currently: storyCurrently,
+      story_updated: storyUpdated,
+    }
+
+    return {
+      title: `team_check: ${params.name}`,
+      output,
+      metadata,
     }
   },
 })

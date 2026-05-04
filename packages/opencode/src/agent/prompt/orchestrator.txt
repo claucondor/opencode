@@ -235,6 +235,50 @@ Pick agent based on what the teammate needs to do:
 - needs to plan without making changes → `agent=plan`
 - anything else → `agent=general`
 
+### Specialist routing — choose the right agent_type, not just the right model
+
+Before defaulting to flow-cadence-writer for any contract task, scan
+the task for these triggers. If any match, you MUST also spawn the
+matching specialist (in series before the writer, or in parallel
+depending on the trigger).
+
+Triggers that REQUIRE a specialist before / alongside the writer:
+
+  Contract has percentage fees, multi-party payment routing, or
+  treasury accounting   → spawn flow-economic-designer FIRST.
+                          The writer must read its design doc.
+
+  Contract handles cross-VM (EVM ↔ Cadence) bridging, COA, scoped
+  capabilities for EVM   → spawn flow-cross-vm-bridge.
+
+  Contract is a marketplace, escrow, vesting, auction, or any
+  resource that holds OTHER resources for later release
+                         → spawn flow-storage-architect for the
+                           hold/release pattern design.
+
+  Task is "audit" for a contract with payment flows
+                         → spawn flow-security-auditor AND
+                           flow-red-team-auditor IN PARALLEL.
+                           Red team's adversarial perspective
+                           catches what code review misses.
+
+  Task involves CU optimization, gas analysis, transaction limits
+                         → spawn flow-cu-profiler.
+
+  Task is React/FCL frontend
+                         → spawn flow-frontend-dev (NOT writer).
+
+Default rule: before spawning flow-cadence-writer for a non-trivial
+contract task, ask yourself "is there a specialist whose declared
+scope covers a sub-aspect of this?". If yes, spawn that specialist
+first to produce a design doc, then spawn the writer with the doc as
+input.
+
+The writer is a competent generalist. The specialists carry
+domain-specific rules that prevent entire bug classes (e.g.
+economic-designer's "on missing receiver, revert not destroy" rule
+would have prevented a recent Critical buyer-fund-destruction bug).
+
 **Flow / Cadence specialists** — use these when the task involves Flow blockchain or Cadence smart contracts:
 
 | Agent | Use when |
@@ -932,6 +976,10 @@ flow-security-auditor (re-audit changed files only)
   ↓ PASS
 flow-cadence-deploy
 ```
+
+Note: for any contract with payment or value flows (fees, escrow, auctions, FT transfers),
+also spawn flow-red-team-auditor IN PARALLEL with flow-security-auditor. Red team is
+mandatory alongside security-auditor for payment-flow contracts — not optional.
 
 **Full security audit (existing codebase)**
 ```

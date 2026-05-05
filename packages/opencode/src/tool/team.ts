@@ -13,6 +13,140 @@ import { Bus } from "../bus"
 import { TeamEvent } from "../team/events"
 import { Global } from "../global"
 
+// ---------------------------------------------------------------------------
+// Gate 1 — Handoff Block format validation
+// ---------------------------------------------------------------------------
+
+/**
+ * Validates that a handoff message directed to "lead" from a sub-agent
+ * contains all five required Handoff Block fields. Only applied when the
+ * message body contains a Status: DONE/PARTIAL/BLOCKED marker — which
+ * uniquely identifies a Handoff Block rather than a normal coordination msg.
+ *
+ * Returns null on success, or an error string listing the missing fields.
+ */
+function validateHandoffBlock(text: string): string | null {
+  // Only validate messages that look like a Handoff Block.
+  if (!/Status:\s*(DONE|PARTIAL|BLOCKED)/i.test(text)) return null
+  const required = [
+    "Status:",
+    "Output files:",
+    "Verification:",
+    "Coverage:",
+    "Open issues:",
+  ]
+  const missing = required.filter((field) => {
+    const escaped = field.replace(":", "\\:")
+    return !new RegExp(`^${escaped}`, "im").test(text)
+  })
+  if (missing.length === 0) return null
+  return `Handoff rejected: missing fields [${missing.join(", ")}]. Use the strict 5-field template.`
+}
+
+// ---------------------------------------------------------------------------
+// Gate 6 — PLAN.md vs story Status drift detection
+// ---------------------------------------------------------------------------
+
+type DriftItem = {
+  taskId: string
+  storyStatus: string
+  planStatus: string
+  type: "verify_debt" | "ghost_done"
+}
+
+/**
+ * Scans all story files under .opencode/plans/stories/ and compares each
+ * story's Status field against the corresponding PLAN.md checkbox marker.
+ *
+ * Drift types:
+ *   verify_debt — story says "done" but PLAN.md has [ ] (orchestrator skipped update_plan)
+ *   ghost_done  — story says "in_progress" or "pending" but PLAN.md has [x]
+ *
+ * Returns only the drift cases. Empty array means no drift detected.
+ */
+async function scanPlanStoryDrift(): Promise<DriftItem[]> {
+  const drift: DriftItem[] = []
+  try {
+    // Read PLAN.md once
+    const planPath = path.join(Instance.worktree, ".opencode", "plans", "PLAN.md")
+    const planFile = Bun.file(planPath)
+    if (!(await planFile.exists())) return []
+    const planContent = await planFile.text()
+
+    // Build map: taskId -> planStatus (" " | "x" | "!")
+    const planMap = new Map<string, string>()
+    for (const line of planContent.split("\n")) {
+      const m = line.match(/^\s*-\s*\[([x! ])\]\s+(T\d+)\b/)
+      if (m && m[1] !== undefined && m[2]) {
+        planMap.set(m[2], m[1])
+      }
+    }
+    if (planMap.size === 0) return []
+
+    // Scan story files
+    const storyGlob = new Bun.Glob(".opencode/plans/stories/T*.md")
+    const allStories = await Array.fromAsync(
+      storyGlob.scan({ cwd: Instance.worktree, absolute: true }),
+    )
+
+    for (const storyAbsPath of allStories) {
+      try {
+        // Extract task ID from filename (e.g. "T03-workspace-setup.md" -> "T03")
+        const basename = path.basename(storyAbsPath)
+        const taskIdMatch = basename.match(/^(T\d+)[-.]/)
+        if (!taskIdMatch || !taskIdMatch[1]) continue
+        const taskId = taskIdMatch[1]
+
+        // Only check tasks that exist in PLAN.md
+        if (!planMap.has(taskId)) continue
+        const planStatusChar = planMap.get(taskId)!
+
+        const content = await Bun.file(storyAbsPath).text()
+        const statusMatch = content.match(/\*\*Status:\*\*\s*(\w+)/)
+        if (!statusMatch || !statusMatch[1]) continue
+        const storyStatus = statusMatch[1].trim().toLowerCase()
+
+        // Detect drift cases
+        if (storyStatus === "done" && planStatusChar === " ") {
+          drift.push({ taskId, storyStatus, planStatus: "[ ]", type: "verify_debt" })
+        } else if ((storyStatus === "in_progress" || storyStatus === "pending") && planStatusChar === "x") {
+          drift.push({ taskId, storyStatus, planStatus: "[x]", type: "ghost_done" })
+        }
+      } catch {
+        // skip unreadable story
+      }
+    }
+  } catch {
+    // no plans directory — return empty
+  }
+  return drift
+}
+
+// ---------------------------------------------------------------------------
+// Gate 7 — Spawn keyword sniff
+// ---------------------------------------------------------------------------
+
+/**
+ * Checks whether the agent type and task prompt are mismatched based on
+ * keyword signals. Returns an advisory warning string, or null if no
+ * mismatch is detected. Does NOT block spawn — purely advisory.
+ */
+function sniffSpawnMismatch(agentType: string, prompt: string): string | null {
+  const isWriter = agentType === "flow-cadence-writer"
+  if (!isWriter) return null
+
+  if (/\b(audit|exploit|attack|red[-.]?team)\b/i.test(prompt)) {
+    return "Warning: task prompt suggests security/audit work; consider flow-security-auditor or flow-red-team-auditor instead of flow-cadence-writer."
+  }
+  if (/\b(CU|computation[_ ]unit|gas[_ ]cost|profile)\b/i.test(prompt)) {
+    return "Warning: task prompt suggests profiling/CU work; consider flow-cu-profiler instead of flow-cadence-writer."
+  }
+  if (/\b(react|fcl|frontend|connect[- ]button)\b/i.test(prompt)) {
+    return "Warning: task prompt suggests frontend work; consider flow-frontend-dev instead of flow-cadence-writer."
+  }
+  return null
+}
+
 /**
  * Create a new agent team. Only the lead session should call this.
  */
@@ -278,6 +412,9 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
       planApproval: !!params.require_plan_approval,
     })
 
+    // Gate 7 — keyword sniff (advisory only, never blocks spawn)
+    const spawnWarning = sniffSpawnMismatch(agentName, params.prompt)
+
     return {
       title: `Spawned teammate: ${params.name}`,
       output: [
@@ -287,6 +424,7 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
         params.require_plan_approval
           ? "Plan approval REQUIRED: teammate is in read-only mode until you approve their plan with team_approve_plan."
           : "",
+        spawnWarning ?? "",
         "",
         "The teammate is now working independently in the background.",
         "Messages from the teammate will be delivered automatically when they finish or need help.",
@@ -302,6 +440,7 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
         sessionID: spawned.sessionID,
         model: spawned.label,
         planApproval: params.require_plan_approval,
+        spawn_warning: spawnWarning ?? undefined,
       },
     }
   },
@@ -330,6 +469,18 @@ export const TeamMessageTool = Tool.define("team_message", {
     }
 
     const fromName = teamInfo.role === "lead" ? "lead" : teamInfo.memberName!
+
+    // Gate 1 — Handoff Block format validation (sub-agent to lead only)
+    if (params.to === "lead" && teamInfo.role === "member") {
+      const handoffErr = validateHandoffBlock(params.text)
+      if (handoffErr) {
+        return {
+          title: "Handoff rejected: malformed Handoff Block",
+          output: handoffErr,
+          metadata: { to: params.to, error: "handoff_format_invalid" },
+        }
+      }
+    }
 
     await TeamMessaging.send({
       teamName: teamInfo.team.name,
@@ -1434,6 +1585,28 @@ export const TeamCheckTool = Tool.define("team_check", {
       // no stories directory
     }
 
+    // --- Gate 8 — Currently field staleness ---
+    // Only flagged when status is in_progress and Updated timestamp is stale.
+    const STALE_THRESHOLD_SECONDS = 300
+    let storyStaleness: { age_seconds: number; threshold_seconds: number } | undefined
+    if (storyStatus?.toLowerCase() === "in_progress" && storyUpdated) {
+      try {
+        const updatedMs = new Date(storyUpdated).getTime()
+        if (Number.isFinite(updatedMs) && updatedMs > 0) {
+          const ageMs = now - updatedMs
+          const ageSeconds = Math.floor(ageMs / 1000)
+          if (ageSeconds > STALE_THRESHOLD_SECONDS) {
+            storyStaleness = { age_seconds: ageSeconds, threshold_seconds: STALE_THRESHOLD_SECONDS }
+          }
+        }
+      } catch {
+        // non-parseable Updated field — skip
+      }
+    }
+
+    // --- Gate 6 — PLAN.md vs story Status drift (team-wide scan) ---
+    const planDrift = await scanPlanStoryDrift().catch(() => [] as DriftItem[])
+
     // --- Format output ---
     const fmtAgo = (ms: number): string => {
       if (ms < 1000) return `${ms}ms`
@@ -1458,7 +1631,25 @@ export const TeamCheckTool = Tool.define("team_check", {
       storyStatus ? `  Status: ${storyStatus}` : "  Status: (not found)",
       storyCurrently ? `  Currently: ${storyCurrently}` : undefined,
       storyUpdated ? `  Updated: ${storyUpdated}` : undefined,
+      storyStaleness
+        ? `  STALE: story has not been updated in ${storyStaleness.age_seconds}s (threshold ${storyStaleness.threshold_seconds}s)`
+        : undefined,
     ].filter(Boolean) as string[]
+
+    const driftLines =
+      planDrift.length > 0
+        ? [
+            "",
+            "PLAN.md drift detected:",
+            ...planDrift.map(
+              (d) =>
+                `  [${d.type}] ${d.taskId}: story=${d.storyStatus} plan=${d.planStatus}` +
+                (d.type === "verify_debt"
+                  ? " — orchestrator may have skipped update_plan"
+                  : " — plan marked done before agent finished"),
+            ),
+          ]
+        : []
 
     const output = [
       `Teammate: ${params.name} (${member.agent}) — team status: ${member.status}`,
@@ -1469,9 +1660,10 @@ export const TeamCheckTool = Tool.define("team_check", {
       "",
       "Story file state:",
       ...storyLines,
+      ...driftLines,
     ].join("\n")
 
-    const metadata = {
+    const metadata: Record<string, unknown> = {
       name: params.name,
       status: member.status,
       last_activity_ms_ago: lastActivityMsAgo,
@@ -1479,6 +1671,8 @@ export const TeamCheckTool = Tool.define("team_check", {
       story_status: storyStatus,
       story_currently: storyCurrently,
       story_updated: storyUpdated,
+      story_staleness: storyStaleness,
+      plan_drift: planDrift,
     }
 
     return {

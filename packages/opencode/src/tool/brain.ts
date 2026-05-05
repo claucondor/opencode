@@ -237,6 +237,84 @@ async function detectProjectNameLeak(
   return null
 }
 
+// ---------------------------------------------------------------------------
+// Gate 5 — Brain proposal structure validation
+// ---------------------------------------------------------------------------
+
+/**
+ * Validates the structural quality of a brain_propose payload before sending
+ * it to the network. Runs after the project-name leak filter.
+ *
+ * Checks:
+ *   1. learnings.length in [1, 7]
+ *   2. situation and action do not contain deliberation markers
+ *   3. all learnings are not near-identical to each other (dedup check)
+ *
+ * Returns null on success, or an error string describing the problem.
+ */
+function validateProposalStructure(payload: {
+  learnings?: unknown
+  situation?: unknown
+  action?: unknown
+}): string | null {
+  // --- Check 1: learnings count ---
+  const learnings = payload.learnings
+  if (!Array.isArray(learnings) || learnings.length === 0) {
+    return "Brain propose rejected: no learnings — proposal has no actionable content."
+  }
+  if (learnings.length > 7) {
+    return `Brain propose rejected: too many learnings (${learnings.length}) — split into atomic proposals (one insight per propose call).`
+  }
+
+  // --- Check 2: deliberation markers in situation / action ---
+  const deliberationPatterns: RegExp[] = [
+    /\bactually\b.*\bnot\b/i,
+    /\bwait\s*[—\-]/i,
+    /\bhmm\b/i,
+    /\blet me think\b/i,
+  ]
+  for (const field of ["situation", "action"] as const) {
+    const value = payload[field]
+    if (typeof value !== "string") continue
+    for (const pattern of deliberationPatterns) {
+      if (pattern.test(value)) {
+        return `Brain propose rejected: "${field}" contains a deliberation marker (matched: ${pattern}). Replace with a finalized statement.`
+      }
+    }
+  }
+
+  // --- Check 3: near-duplicate learnings ---
+  const strings = learnings.filter((l): l is string => typeof l === "string")
+  if (strings.length >= 2) {
+    // Compare every pair — if all pairs have >= 90% character overlap on the shorter string, reject.
+    let allDuplicate = true
+    outer: for (let i = 0; i < strings.length; i++) {
+      for (let j = i + 1; j < strings.length; j++) {
+        const a = strings[i]!
+        const b = strings[j]!
+        const shorter = a.length <= b.length ? a : b
+        const longer = a.length <= b.length ? b : a
+        if (shorter.length === 0) continue
+        // Count common characters (simple positional overlap on shorter string)
+        let common = 0
+        for (let k = 0; k < shorter.length; k++) {
+          if (longer.includes(shorter[k]!)) common++
+        }
+        const overlap = common / shorter.length
+        if (overlap < 0.9) {
+          allDuplicate = false
+          break outer
+        }
+      }
+    }
+    if (allDuplicate) {
+      return "Brain propose rejected: learnings array contains near-duplicate entries. Each learning should be a distinct, standalone rule."
+    }
+  }
+
+  return null
+}
+
 export const BrainProposeTool = Tool.define("brain_propose", {
   description:
     "Propose a learning to the FlowCode collective brain after completing a task. " +
@@ -294,12 +372,26 @@ export const BrainProposeTool = Tool.define("brain_propose", {
     const leak = await detectProjectNameLeak(params as unknown as Record<string, unknown>)
     if (leak) {
       return {
-        title: "🧠 Brain propose blocked: project-name leak",
+        title: "Brain propose blocked: project-name leak",
         metadata: { skipped: true },
         output:
           `Brain propose blocked: project-name leak detected.\n` +
           `Field "${leak.field}" contains "${leak.name}". ` +
           `Replace with an abstract role ("the NFT contract", "/public/<your-path>", etc) and retry.`,
+      }
+    }
+
+    // Gate 5 — Proposal structure validation (runs after leak filter, before network).
+    const structErr = validateProposalStructure({
+      learnings: params.learnings,
+      situation: params.situation,
+      action: params.action,
+    })
+    if (structErr) {
+      return {
+        title: "Brain propose blocked: structure validation failed",
+        metadata: { skipped: true },
+        output: structErr,
       }
     }
 

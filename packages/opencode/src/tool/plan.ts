@@ -84,13 +84,28 @@ export const PlanExitTool = Tool.define("plan_exit", {
   },
 })
 
-async function readVerificationCommand(storyRelPath: string): Promise<string | null> {
+/**
+ * Gate 9 — result type for verification command with optional expected pattern.
+ */
+type VerificationCommand = {
+  cmd: string
+  expectedPattern?: string
+}
+
+async function readVerificationCommand(storyRelPath: string): Promise<VerificationCommand | null> {
   const storyAbs = path.join(Instance.worktree, storyRelPath)
   const file = Bun.file(storyAbs)
   if (!(await file.exists())) return null
   const content = await file.text()
-  const match = content.match(/##\s+Verification\s*\n[\s\S]*?Command:\s*(.+?)$/m)
-  return match ? match[1].trim() : null
+  const blockMatch = content.match(/##\s+Verification\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  if (!blockMatch || !blockMatch[1]) return null
+  const block = blockMatch[1]
+  const cmdMatch = block.match(/^Command:\s*(.+)$/m)
+  if (!cmdMatch || !cmdMatch[1]) return null
+  const cmd = cmdMatch[1].trim()
+  const patternMatch = block.match(/^ExpectedPattern:\s*(.+)$/m)
+  const expectedPattern = patternMatch && patternMatch[1] ? patternMatch[1].trim() : undefined
+  return { cmd, expectedPattern }
 }
 
 /**
@@ -103,11 +118,110 @@ async function readVerificationTimeoutMs(storyRelPath: string): Promise<number> 
   const file = Bun.file(storyAbs)
   if (!(await file.exists())) return 120_000
   const content = await file.text()
-  const match = content.match(/##\s+Verification[\s\S]*?Timeout:\s*(\d+)/m)
-  if (!match) return 120_000
+  const blockMatch = content.match(/##\s+Verification\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  if (!blockMatch || !blockMatch[1]) return 120_000
+  const match = blockMatch[1].match(/^Timeout:\s*(\d+)$/m)
+  if (!match || !match[1]) return 120_000
   const seconds = parseInt(match[1], 10)
   if (!Number.isFinite(seconds) || seconds <= 0) return 120_000
   return seconds * 1000
+}
+
+/**
+ * Gate 2 — verify that every path declared in the story's `## Output files`
+ * section exists on disk and is non-empty. Returns null on success, or an
+ * error string on the first missing/empty path.
+ *
+ * Skipped when the section is absent or contains the literal "not-applicable"
+ * (case-insensitive) — covers tasks that intentionally produce no output file.
+ */
+async function verifyOutputFilesExist(storyRelPath: string): Promise<string | null> {
+  const storyAbs = path.join(Instance.worktree, storyRelPath)
+  const file = Bun.file(storyAbs)
+  if (!(await file.exists())) return null
+  const content = await file.text()
+  const sectionMatch = content.match(/##\s+Output files\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  if (!sectionMatch || !sectionMatch[1]) return null
+  const body = sectionMatch[1]
+  if (/not-applicable/i.test(body)) return null
+  const declaredPaths = await readOutputFiles(storyRelPath)
+  if (declaredPaths.length === 0) return null
+  for (const rel of declaredPaths) {
+    const abs = path.isAbsolute(rel) ? rel : path.join(Instance.worktree, rel)
+    const f = Bun.file(abs)
+    if (!(await f.exists()) || f.size === 0) {
+      return `Output file declared but not found or empty: ${rel}`
+    }
+  }
+  return null
+}
+
+/**
+ * Gate 4 — validate flow.json shape for workspace-setup tasks.
+ * Checks required top-level keys and cross-references deployments against
+ * accounts and networks — all values derived from flow.json itself, no
+ * hardcoded names.
+ * Returns null on success, or an error string describing the problem.
+ */
+async function validateFlowJson(): Promise<string | null> {
+  const flowJsonPath = path.join(Instance.worktree, "flow.json")
+  const f = Bun.file(flowJsonPath)
+  if (!(await f.exists())) {
+    return "flow.json not found at workspace root — workspace-setup task cannot be marked done."
+  }
+  let parsed: Record<string, unknown>
+  try {
+    parsed = (await f.json()) as Record<string, unknown>
+  } catch {
+    return "flow.json is not valid JSON — parse error."
+  }
+  const required = ["contracts", "networks", "accounts", "deployments"] as const
+  for (const key of required) {
+    if (!(key in parsed)) return `flow.json missing required key: "${key}"`
+  }
+  const deployments = parsed.deployments as Record<string, unknown>
+  const accounts = parsed.accounts as Record<string, unknown>
+  if (typeof deployments !== "object" || deployments === null) {
+    return `flow.json "deployments" must be an object`
+  }
+  const networkKeys = Object.keys(deployments)
+  if (networkKeys.length === 0) {
+    return `flow.json "deployments" has no network keys — at least one network must be configured.`
+  }
+  for (const network of networkKeys) {
+    const networkMap = deployments[network]
+    if (typeof networkMap !== "object" || networkMap === null) {
+      return `flow.json "deployments.${network}" must be an object mapping accounts to contract arrays.`
+    }
+    const accountKeys = Object.keys(networkMap as Record<string, unknown>)
+    if (accountKeys.length === 0) {
+      return `flow.json "deployments.${network}" has no account entries.`
+    }
+    for (const accountKey of accountKeys) {
+      if (!(accountKey in (accounts ?? {}))) {
+        return `flow.json "deployments.${network}" references account "${accountKey}" which is not declared in "accounts".`
+      }
+      const contracts = (networkMap as Record<string, unknown>)[accountKey]
+      if (!Array.isArray(contracts) || contracts.length === 0) {
+        return `flow.json "deployments.${network}.${accountKey}" must list at least one contract.`
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Returns true when the story's filename or agent field marks it as a
+ * workspace-setup task. Used to gate the flow.json shape check (Gate 4).
+ */
+async function isWorkspaceSetupTask(storyRelPath: string): Promise<boolean> {
+  const basename = path.basename(storyRelPath)
+  if (/^T\w*-workspace-setup/i.test(basename)) return true
+  const storyAbs = path.join(Instance.worktree, storyRelPath)
+  const f = Bun.file(storyAbs)
+  if (!(await f.exists())) return false
+  const content = await f.text()
+  return /\*\*Agent:\*\*\s*flow-workspace-setup/i.test(content)
 }
 
 /**
@@ -146,11 +260,11 @@ async function readOutputFiles(storyRelPath: string): Promise<string[]> {
   if (!(await file.exists())) return []
   const content = await file.text()
   const sectionMatch = content.match(/##\s+Output files\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
-  if (!sectionMatch) return []
+  if (!sectionMatch || !sectionMatch[1]) return []
   const out: string[] = []
   for (const rawLine of sectionMatch[1].split("\n")) {
     const m = rawLine.match(/^\s*-\s+(.+?)\s*$/)
-    if (m) out.push(m[1].trim())
+    if (m && m[1]) out.push(m[1].trim())
   }
   return out
 }
@@ -168,7 +282,7 @@ async function readChecklistProgress(
   if (!(await file.exists())) return null
   const content = await file.text()
   const sectionMatch = content.match(/##\s+Checklist\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
-  if (!sectionMatch) return null
+  if (!sectionMatch || !sectionMatch[1]) return null
   const body = sectionMatch[1]
   let done = 0
   let total = 0
@@ -219,12 +333,29 @@ export const UpdatePlanTool = Tool.define("update_plan", {
     if (params.status === "done") {
       const taskLine = lines.find((l) => l.match(taskRegex))
       const storyMatch = taskLine?.match(/→\s*(stories\/\S+\.md)/)
-      if (storyMatch) {
+      if (storyMatch && storyMatch[1]) {
         const storyRelPath = path.join(".opencode", "plans", storyMatch[1])
-        const verifyCmd = await readVerificationCommand(storyRelPath)
-        if (verifyCmd) {
+
+        // Gate 2 — Output file existence check
+        const outputExistErr = await verifyOutputFilesExist(storyRelPath)
+        if (outputExistErr) {
+          return {
+            title: `Cannot mark ${params.task_id} done — output file missing`,
+            output:
+              `update_plan rejected: ${outputExistErr}\n\n` +
+              `Ensure all declared output files exist and are non-empty before marking done.`,
+            metadata: {
+              task_id: params.task_id,
+              status: params.status,
+              error: "output_file_missing",
+            },
+          }
+        }
+
+        const verifyInfo = await readVerificationCommand(storyRelPath)
+        if (verifyInfo) {
           const timeoutMs = await readVerificationTimeoutMs(storyRelPath)
-          const proc = Bun.spawn(["bash", "-c", verifyCmd], {
+          const proc = Bun.spawn(["bash", "-c", verifyInfo.cmd], {
             cwd: Instance.worktree,
             stdout: "pipe",
             stderr: "pipe",
@@ -238,7 +369,7 @@ export const UpdatePlanTool = Tool.define("update_plan", {
               title: `Verification FAILED for ${params.task_id}`,
               output:
                 `Cannot mark ${params.task_id} done.\n\n` +
-                `Command: ${verifyCmd}\n` +
+                `Command: ${verifyInfo.cmd}\n` +
                 `Exit: ${exitCode}\n\n` +
                 `Stdout:\n${stdout}\n\n` +
                 `Stderr:\n${stderr}\n\n` +
@@ -250,6 +381,23 @@ export const UpdatePlanTool = Tool.define("update_plan", {
               },
             }
           }
+          // Gate 9 — Verification output pattern check
+          if (verifyInfo.expectedPattern) {
+            const pattern = new RegExp(verifyInfo.expectedPattern, "i")
+            if (!pattern.test(stdout)) {
+              return {
+                title: `Verification pattern mismatch for ${params.task_id}`,
+                output:
+                  `Command exited 0 but stdout did not match expected pattern '${verifyInfo.expectedPattern}'.\n\n` +
+                  `Got: ${stdout.slice(0, 200)}`,
+                metadata: {
+                  task_id: params.task_id,
+                  status: params.status,
+                  error: "verification_pattern_mismatch",
+                },
+              }
+            }
+          }
           // Evidence gate — the agent must have captured some output in
           // the story's ## Notes section. An empty Notes section alongside
           // a declared Command suggests the agent never ran the command.
@@ -259,13 +407,30 @@ export const UpdatePlanTool = Tool.define("update_plan", {
             return {
               title: `update_plan rejected: no verification evidence for ${params.task_id}`,
               output:
-                `update_plan rejected: task ${params.task_id} declares Command "${verifyCmd}" ` +
+                `update_plan rejected: task ${params.task_id} declares Command "${verifyInfo.cmd}" ` +
                 `but no output captured in story Notes or recent inbox messages. ` +
                 `Run the command, paste the output into the story ## Notes section, then retry.`,
               metadata: {
                 task_id: params.task_id,
                 status: params.status,
                 error: "no_verification_evidence",
+              },
+            }
+          }
+        }
+        // Gate 4 — flow.json shape validation (workspace-setup tasks only)
+        if (await isWorkspaceSetupTask(storyRelPath)) {
+          const flowJsonErr = await validateFlowJson()
+          if (flowJsonErr) {
+            return {
+              title: `Cannot mark ${params.task_id} done — flow.json invalid`,
+              output:
+                `update_plan rejected: flow.json shape check failed.\n\n${flowJsonErr}\n\n` +
+                `Fix flow.json and retry update_plan.`,
+              metadata: {
+                task_id: params.task_id,
+                status: params.status,
+                error: "flow_json_invalid",
               },
             }
           }

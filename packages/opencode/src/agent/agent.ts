@@ -120,8 +120,15 @@ export namespace Agent {
             },
             edit: {
               "*": "deny",
-              [path.join(".opencode", "plans", "*.md")]: "allow",
-              [path.relative(Instance.worktree, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow",
+              [path.join(Instance.worktree, ".opencode", "plans", "*.md")]: "allow",
+              [path.join(Instance.worktree, ".opencode", "plans", "stories", "*.md")]: "allow",
+              [path.join(Global.Path.data, "plans", "*.md")]: "allow",
+            },
+            write: {
+              "*": "deny",
+              [path.join(Instance.worktree, ".opencode", "plans", "*.md")]: "allow",
+              [path.join(Instance.worktree, ".opencode", "plans", "stories", "*.md")]: "allow",
+              [path.join(Global.Path.data, "plans", "*.md")]: "allow",
             },
           }),
           user,

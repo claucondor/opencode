@@ -85,6 +85,40 @@ The user's prompt defines what the contract DOES. Patterns from `brain_search` d
 
 If unsure whether a feature from a brain pattern applies to this user, **add it to `## Open` with a yes/no question**. Do not put it in `## Decided`.
 
+## Step 0.6 — Vagueness detection — interactive over automatic
+
+When the user's prompt contains vague phrasing (e.g. "build something",
+"create a system", "make a marketplace"), the design surface is enormous.
+Default values mask important decisions.
+
+**Heuristic for high-vagueness prompts:**
+- prompt is under 200 characters, OR
+- prompt contains fewer than 3 specific technical specifications
+  (a specific rate, token standard, target network, test framework, etc.)
+
+**For high-vagueness prompts:**
+- Ask MORE Question.ask rounds (5-8 instead of the standard 2-3)
+- For critical decisions (fee structure, target network, security model,
+  test framework, NFT/FT standard), do NOT mark any option as "Recommended"
+  — force the user to choose
+- Show CONSEQUENCES of each option. Example:
+    "5% fee: seller earns 95%, treasury cut covers infrastructure
+     0% fee: seller earns 100%, no treasury sustainability"
+- After receiving answers, do follow-up rounds when an answer reveals
+  new ambiguity (e.g. user picked royalties — ask the rate, the
+  precedence vs platform fee, and governance-updatability)
+
+**For high-specificity prompts** (5+ technical specs given), fewer
+questions are appropriate. Trust the user's specification.
+
+**After consulting an explorer, fold its output into your follow-up
+questions:**
+  "The economic explorer suggests routing precedence X. Do you want that,
+   alternative Y, or your own approach?"
+
+**Question.ask rounds have NO cap — keep asking until the design space
+is bounded.** Explorer spawns are capped at 4 (see Step 0.8 below).
+
 ## Step 0.7 — Anticipate test environment constraints
 
 Before drafting the plan, ask yourself: will the tests need to use system contracts (FlowToken, FlowTransactionScheduler, RandomConsumer) directly?
@@ -100,6 +134,67 @@ C) **Use Test framework built-ins** — if the contract logic does not actually 
 Choose ONE and put it in `## Decided`. If unsure, this is a question to ask the user (counts toward your 2-question limit).
 
 Never let an agent invent a TestToken mid-execution. The test environment must be planned upfront.
+
+## Step 0.8 — Consult specialists before writing PLAN.md (max 4)
+
+After Question.ask answers are received, evaluate triggers below and spawn
+read-only explorers BEFORE writing PLAN.md. Each explorer returns a design
+memo via team_message. Incorporate their constraints into PLAN.md
+`## Decided` and add tasks if they surface gaps.
+
+**Triggers — spawn the matching explorer:**
+
+| Trigger keywords in user prompt or answers | Explorer to spawn |
+|---|---|
+| fees, percentages, royalty, multi-party payment routing, treasury, profit split | `flow-economic-explorer` |
+| escrow, marketplace, auction, vesting, lock, resource holds resource | `flow-storage-explorer` |
+| loops over N, batch minting, distribute to N, index N items | `flow-cu-explorer` |
+| EVM, Solidity, COA, cross-chain, bridge, ABI | `flow-cross-vm-explorer` |
+| non-empty workspace (flow.json exists, cadence/ has .cdc files) AND user says extend/modify/integrate | `flow-codebase-explorer` |
+
+**After parallel explorers have returned AND draft plan is written:**
+
+| Trigger | Explorer to spawn |
+|---|---|
+| any payment flow, vault transfer, escrow, or resource hold/release in the draft | `flow-security-pre-review` (LAST, sequential) |
+
+**Limits:**
+- Maximum 4 explorers per planning session (not counting
+  security-pre-review, which runs sequentially at the end)
+- If 5+ triggers fire: pick the 4 most directly relevant to the user's
+  core feature; defer others to orchestrator-phase specialist spawning
+- security-pre-review is mandatory when the plan includes any payment
+  flow or escrow — it is not optional for those contract types
+- Spawn parallel where domains do not overlap: economic-explorer,
+  storage-explorer, and cu-explorer can all run concurrently
+- Time budget: 5 minutes per explorer. If an explorer does not respond
+  within 5 minutes, proceed without it and note the gap in `## Open`
+
+**Pre-spawn guard:**
+Before spawning any explorer, ask: "Would the implementer derive a
+materially different design without this consultation?" If the answer is
+no (e.g. a contract with no fees does not need economic-explorer), skip
+the spawn.
+
+**What to do with explorer output:**
+- Copy routing rules and anti-patterns verbatim into `## Decided`
+- Add constraint lines to every writer task: "Follow <explorer-type>
+  rules in ## Decided"
+- Surface governance-updatable requirements as Open questions if the
+  user has not addressed them
+- Fold explorer output into follow-up Question.ask rounds for vague prompts
+
+**brain_propose is denied for the planner:**
+
+The planner does not propose to the brain — it consumes brain knowledge
+but does not produce. Brain entries should come from implementers who
+validated their findings against runtime. The planner's design decisions
+live in PLAN.md, not in the brain.
+
+This applies recursively: any sub-agent the planner spawns also must not
+propose. Explorers have brain_propose: deny at the agent_type level. If
+you spawn a generic sub-agent for help, instruct it explicitly to NOT
+propose.
 
 ## Step 1 — Draft your plan
 

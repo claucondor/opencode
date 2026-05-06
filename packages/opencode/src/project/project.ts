@@ -167,10 +167,37 @@ export namespace Project {
         }
       }
 
+      // Not inside a git repository. Attempt auto-init so downstream path
+      // resolution (update_plan, story files, output verification) works
+      // correctly. Fall back to process.cwd() when git init is unavailable
+      // or fails, which is safer than "/" (the previous default).
+      const cwd = process.cwd()
+      const gitBinary = Bun.which("git")
+      if (gitBinary) {
+        try {
+          await $`git init`.quiet().cwd(cwd)
+          const top = await $`git rev-parse --show-toplevel`
+            .quiet()
+            .cwd(cwd)
+            .text()
+            .then((x) => x.trim())
+          log.info("auto-initialized git repo for non-git workspace", { top })
+          return {
+            id: "global",
+            worktree: top,
+            sandbox: top,
+            vcs: "git",
+          }
+        } catch {
+          log.warn("not a git repo and git init failed; using cwd as worktree", { cwd })
+        }
+      } else {
+        log.warn("git not available; using cwd as worktree for non-git workspace", { cwd })
+      }
       return {
         id: "global",
-        worktree: "/",
-        sandbox: "/",
+        worktree: cwd,
+        sandbox: cwd,
         vcs: Info.shape.vcs.parse(Flag.OPENCODE_FAKE_VCS),
       }
     })

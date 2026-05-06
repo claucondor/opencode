@@ -144,6 +144,52 @@ actually created. Verify with `ls cadence/` before completing your task.
 A dashboard that lies about file locations causes downstream agents to
 read wrong paths and conclude work is missing.
 
+## Step 5.5 — Initialize git and commit initial state
+
+### Setup checklist (mandatory)
+
+After flow init and dependency installation:
+
+- Run `git init` if the workspace is not already a git repository:
+
+  ```bash
+  git rev-parse --is-inside-work-tree 2>/dev/null || git init
+  ```
+
+- Commit the initial state so path resolution works correctly for all
+  downstream agents (they depend on Instance.worktree resolving to the
+  project root, not to "/"):
+
+  ```bash
+  git add .
+  git commit -m "Initial workspace setup"
+  ```
+
+- Verify the working tree is clean:
+
+  ```bash
+  git status
+  ```
+
+  Expected: "nothing to commit, working tree clean". If there are
+  untracked files that should not be committed, add them to .gitignore
+  before committing.
+
+A non-git workspace causes the runtime to fall back to process.cwd()
+as the worktree, which works but loses the project identity used for
+session storage. Explicit git initialization here keeps the common path
+clean and prevents .opencode/plans/ from resolving to the wrong location.
+
+Add `.opencode/TEAM_WORKSPACE.md` and `.opencode/plans/` to .gitignore
+if you do not want these files tracked — they are generated artifacts:
+
+```bash
+grep -q "^\.opencode" .gitignore 2>/dev/null || echo ".opencode/" >> .gitignore
+```
+
+(Step 4 already adds this line; this is a reminder to confirm it is present
+before committing.)
+
 ## Step 6 — Update your story file
 
 Your spawn prompt includes a path to your story file (typically `.opencode/plans/stories/T01-workspace-setup.md`). Update it as you complete each step:

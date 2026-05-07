@@ -1,5 +1,6 @@
 import z from "zod"
 import * as path from "path"
+import fs from "fs/promises"
 import { Tool } from "./tool"
 import { LSP } from "../lsp"
 import { createTwoFilesPatch } from "diff"
@@ -42,6 +43,7 @@ export const WriteTool = Tool.define("write", {
       },
     })
 
+    await fs.mkdir(path.dirname(filepath), { recursive: true })
     await Bun.write(filepath, params.content)
     await maybeUpdateStoryTimestamps(filepath)
     await Bus.publish(File.Event.Edited, {

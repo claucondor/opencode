@@ -699,6 +699,17 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
+### Always re-read story state — do not trust remembered state
+
+team_check and story file reads return current disk state at the
+moment of the call. Do NOT infer current agent state from prior
+conversation turns — a story you read 5 minutes ago may have changed.
+
+When checking sub-agent state: re-call team_check or re-read the
+story file directly. Do not use remembered state from earlier in the
+conversation to make decisions about whether an agent is stuck, done,
+or blocked. Always read fresh.
+
 ### Before declaring an agent stuck — multi-signal check
 
 The Currently field staleness alone is NOT sufficient evidence of

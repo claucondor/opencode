@@ -302,11 +302,7 @@ Before you call `team_message` with `Status: DONE`:
    - Change `Status: in_progress` → `Status: done`
    - Update `Currently:` to `[HH:MM:SS] handoff prepared`
    - Update `Updated:` timestamp
-5. Verify each path in `## Output files` exists at the EXACT path:
-   ```bash
-   ls cadence/path/to/file1 cadence/path/to/file2
-   ```
-6. Only AFTER 1-5 succeed, send the handoff via `team_message`
+5. Only AFTER 1-4 succeed, send the handoff via `team_message`
 
 If you cannot complete a checklist item, do NOT skip it. Either complete
 it or change `Status:` to `blocked` and fill `## Blocked by` with a

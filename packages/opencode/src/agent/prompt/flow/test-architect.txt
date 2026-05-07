@@ -175,43 +175,85 @@ Violating any of these causes tests to be silently dropped from `flow test` outp
 | No `Test.Account` type annotation | `var acct: Test.Account!` | `let acct = Test.createAccount()` |
 | Inline scripts must fit one line | multi-line string literal | single expression or `Test.readFile()` |
 
-## Test fixture FT tokens must use standard FlowToken paths
+## Test fixture FT funding — use Test.serviceAccount FlowToken Minter
 
-When your test setup mints fixture FT tokens (TestToken, MockFT,
-etc.) for accounts that will then receive transactions written for
-FlowToken interaction, the fixture vault MUST live at the standard
-FlowToken paths — even though the resource type is TestToken:
+When your test accounts need to hold FlowToken (or any FT) so they
+can sign FlowToken-using production transactions, fund them with
+real FlowToken via the service account's Minter. **Do NOT invent a
+TestToken contract.**
 
-- Vault saved at `/storage/flowTokenVault`
-- Receiver capability published at `/public/flowTokenReceiver`
-- Balance capability published at `/public/flowTokenBalance`
+Validated on Flow CLI v2.17.1: the Cadence Test framework's
+emulator pre-deploys FlowToken at testing alias `0x0000000000000003`
+and stocks `Test.serviceAccount()` (`0x01`) with the Minter resource
+at `/storage/flowTokenMinter`. Every account returned by
+`Test.createAccount()` is born with `/storage/flowTokenVault`,
+`/public/flowTokenReceiver`, and `/public/flowTokenBalance` already
+wired — but with zero balance, so they need an explicit mint.
 
-DO NOT use custom paths like `/storage/testTokenVault` or
-`/public/testTokenReceiver`. Production transactions look up the
-FlowToken paths verbatim; a path mismatch causes silent failures —
-balance reads return 0, withdraws panic with "no vault", and the
-test fails with errors that look like contract bugs but are setup
-bugs.
+Single fixture transaction (one file, reused for every test):
 
 ```cadence
-// ❌ Wrong — TestToken at custom paths
-testAccount.storage.save(<-testVault, to: /storage/testTokenVault)
-testAccount.capabilities.publish(receiverCap, at: /public/testTokenReceiver)
-// transaction tries /public/flowTokenReceiver → nil → test fails
+// transactions/mint_flow_to.cdc
+import "FungibleToken"
+import "FlowToken"
 
-// ✅ Right — TestToken at FlowToken-standard paths
-testAccount.storage.save(<-testVault, to: /storage/flowTokenVault)
-testAccount.capabilities.publish(receiverCap, at: /public/flowTokenReceiver)
-testAccount.capabilities.publish(balanceCap, at: /public/flowTokenBalance)
-// transaction lookup hits the fixture and the test exercises the real flow
+transaction(recipient: Address, amount: UFix64) {
+    let minter: &FlowToken.Minter
+    let receiver: &{FungibleToken.Receiver}
+    prepare(signer: auth(BorrowValue) &Account) {
+        self.minter = signer.storage.borrow<&FlowToken.Minter>(
+            from: /storage/flowTokenMinter
+        ) ?? panic("FlowToken.Minter not found — sign with Test.serviceAccount()")
+        self.receiver = getAccount(recipient)
+            .capabilities.borrow<&{FungibleToken.Receiver}>(/public/flowTokenReceiver)
+            ?? panic("recipient has no /public/flowTokenReceiver")
+    }
+    execute {
+        self.receiver.deposit(from: <- self.minter.mintTokens(amount: amount))
+    }
+}
 ```
 
-If the contract under test is genuinely token-generic (accepts the
-vault path as a transaction parameter), that's the only case where
-you may use a non-standard path — and your test transaction MUST
-pass the matching path explicitly. See the cadence-writer rule
-"Token-generic contracts: transactions must not hardcode token
-paths" for the contract-side counterpart.
+Test-side helper, called from `setup()` or `beforeEach()`:
+
+```cadence
+access(all) fun mintFlowTo(recipient: Address, amount: UFix64) {
+    let svc = Test.serviceAccount()
+    let tx = Test.Transaction(
+        code: Test.readFile("../transactions/mint_flow_to.cdc"),
+        authorizers: [svc.address],
+        signers: [svc],
+        arguments: [recipient, amount]
+    )
+    Test.expect(Test.executeTransaction(tx), Test.beSucceeded())
+}
+```
+
+`flow.json` must declare FlowToken with `aliases.testing = "0000000000000003"`.
+
+Production transactions that hardcode `/storage/flowTokenVault` and
+`/public/flowTokenReceiver` then run against test accounts without
+modification.
+
+DO NOT:
+- Invent a `TestToken` / `MockFT` contract just to fund test
+  accounts. It forces you to either save the wrong type at
+  FlowToken paths (Cadence rejects with `stored value type
+  mismatch`) or fork production transactions into `*_test.cdc`
+  variants (defeats the integration-test premise).
+- Assume `Test.mintFlow(...)` exists. It does NOT in any current
+  Cadence Test API. Available factory helpers are
+  `Test.createAccount()`, `Test.serviceAccount()`, and
+  `Test.deployContract()`. Mint via signed transaction.
+- Save a non-FlowToken vault at `/storage/flowTokenVault`. The
+  storage path is type-bound; first-write wins, second-write
+  fails at access time.
+
+EXCEPTION — testing your own FT contract: if the contract under
+test IS a custom FungibleToken implementation (not just a consumer
+of FlowToken), deploy it normally and write fixture transactions
+against its own paths. That is a different scenario from "I need
+my test accounts to hold currency".
 
 ## Verification gate — mandatory before reporting DONE
 

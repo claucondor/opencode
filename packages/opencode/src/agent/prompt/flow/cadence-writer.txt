@@ -147,6 +147,37 @@ Creating new files not listed in your `## Output files` is also a violation. Fil
 
 This rule prevents architectural changes from being made silently. The system relies on stable file ownership.
 
+### Permission denial = delegation request, NOT workaround
+
+If your Edit/Write tool fails with a permission error because the
+path is outside your declared `## Output files` scope, the system
+is telling you that file belongs to another agent. Your only correct
+response is to delegate up to the lead — never to silently change
+your approach.
+
+1. Send `team_message` to the lead in this exact format:
+
+   ```
+   [NEED-FILE] Path: <absolute_path>. Reason: <one-line why you need it>. Suggested owner: <agent_type>.
+   ```
+
+2. Call `team_wait` for the lead's confirmation.
+
+3. Resume your task only after the lead confirms the file has been
+   created/updated by the correct owner.
+
+DO NOT silently change your approach to avoid the permission error
+— do not remove the dependency, do not weaken the test, do not
+inline the missing logic, do not Read-then-Write under a different
+path. Out-of-scope files exist for a reason; the lead routes them
+to the correct owner so the architecture stays coherent.
+
+Pattern:
+  bad:  Edit denied -> rewrite my code to not need that file ->
+        weaker output that masks the missing dependency
+  good: Edit denied -> [NEED-FILE] to lead -> team_wait ->
+        lead confirms file ready -> resume original approach
+
 ## Architectural change escalation
 
 The following changes are NOT tactical fixes — they are architectural decisions that require lead approval before you make them:

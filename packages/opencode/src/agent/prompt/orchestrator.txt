@@ -699,6 +699,30 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
+### Before declaring an agent stuck — multi-signal check
+
+The Currently field staleness alone is NOT sufficient evidence of
+stuck. A sub-agent in deep design phase may not update Currently for
+3-5 minutes while still actively working. Before triggering shutdown,
+ALL of these must hold true:
+
+1. team_check returns last_activity_ms_ago > 300000 (5 min)
+   AND
+2. Story Updated timestamp older than 600000 (10 min)
+   AND
+3. No team_heartbeat received in the last 180000 (3 min)
+   AND
+4. story_status === "in_progress" (not legitimately blocked or done)
+
+If ANY of these is false, the agent is likely working. Do NOT shutdown.
+Send a non-intrusive team_message asking for a Currently update if you
+genuinely need one — but limit yourself to ONE such message per wait
+cycle.
+
+Deep thinking phases are legitimate work. A writer may go 5 min
+between Currently updates while designing complex resource layouts.
+Do not interrupt them.
+
 ### team_shutdown — default is propose-then-drain
 
 team_shutdown now runs a two-phase lifecycle: propose (member gets ~30s

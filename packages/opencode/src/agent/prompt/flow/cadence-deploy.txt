@@ -552,6 +552,26 @@ Update Currently on phase change, not by call count. Phases are:
 reading → analyzing → writing → fixing-iter-N → propose.
 Each phase change is a heartbeat.
 
+### Currently update during deep thinking phases
+
+Tool calls are not the only signal of activity. If you're in a deep
+diagnostic phase (e.g., reasoning about a compile error, tracing a
+flow.json configuration issue, evaluating update vs. redeploy), update
+Currently BEFORE starting the thinking, not after.
+
+Pattern:
+  Edit story.Currently = "[diagnosing resource-loss compile error]"
+  ... think for 2 min ...
+  Edit story.Currently = "[planning update-vs-redeploy decision]"
+  ... think for 1 min ...
+  Edit story.Currently = "[applying fix to flow.json deployments]"
+
+This gives the lead proof of life during silent diagnostic phases.
+The lead's stuck-detection now requires multiple stale signals but a
+clear Currently update is the simplest preventer.
+
+Length: a single Currently update line is ~50 tokens. Worth it.
+
 ### On error — query BEFORE attempting a fix
 
 Whenever a command fails (compile error, test failure, runtime error),

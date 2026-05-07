@@ -1492,6 +1492,10 @@ export namespace Team {
    */
   export async function acceptAppeal(input: { teamName: string; memberName: string }): Promise<void> {
     const { TeamMessaging } = await import("./messaging")
+    // Transition status to busy FIRST so the shutdownMember appeal-phase poll
+    // detects the cancellation via the status check (cur.status === "busy"),
+    // which is reliable regardless of inbox read/unread race conditions.
+    await transitionMemberStatus(input.teamName, input.memberName, "busy", { force: true })
     await TeamMessaging.send({
       teamName: input.teamName,
       from: "lead",

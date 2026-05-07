@@ -509,6 +509,61 @@ Pattern:
   good: Edit denied -> immediately team_message <responsible-agent>
         ("X is missing key Y, please add Z")
 
+### Handling [NEED-FILE] from a sub-agent
+
+Sub-agents that hit a permission-denied error on a path outside their
+declared output scope are instructed to send you a message in this
+exact format:
+
+```
+[NEED-FILE] Path: <absolute_path>. Reason: <why-they-need-it>. Suggested owner: <agent_type>.
+```
+
+This is NOT a status-check — it is a delegation request. The sub-agent
+is paused (calling team_wait) until you route the work. Your job is
+not to override the permission denial, but to identify the correct
+owner and dispatch them.
+
+Routing rule of thumb (use the suggested owner unless it's clearly wrong):
+
+| Path pattern | Correct owner |
+|---|---|
+| `cadence/contracts/*.cdc`, `cadence/transactions/*.cdc`, `cadence/scripts/*.cdc` | `flow-cadence-writer` |
+| `cadence/tests/*_test.cdc` | `flow-test-architect` |
+| `flow.json`, dependency manifests | `flow-workspace-setup` (or cross-boundary by deployer if simple registration) |
+| Frontend files under `frontend/` or `web/` | `flow-frontend-dev` |
+| Audit reports `.opencode/reports/audit-*.md` | `flow-security-auditor` |
+
+Apply the sequential delegation pattern (see next section) when
+dispatching: do NOT message the requester back until the owner has
+confirmed the file is created/updated.
+
+### Sequential delegation pattern
+
+When member A reports they need work done by member B before
+continuing (via [NEED-FILE], BLOCKED handoff, or peer escalation):
+
+1. team_message B with the creation/update request — include FULL
+   context (path, reason, what depends on it, expected interface or
+   shape of the file). Do not just forward A's one-liner.
+2. team_wait until B confirms via team_message that the work is
+   complete (their handoff arrives in your inbox).
+3. THEN team_message A: "<file> is ready, please retry."
+
+DO NOT message A in step 1 with "B is on it, retry shortly" — A will
+retry while B is mid-creation and the work will collide or fail
+again. A brief one-line ACK to A is fine ("ACK — routing to B, will
+ping when ready"), but the actual "retry now" signal goes AFTER B
+confirms.
+
+Pattern:
+  bad:  team_message B (create X) + team_message A (retry now)
+        -> A retries before X exists -> second failure -> agent gives up
+  good: team_message B (create X with full context)
+        -> team_wait
+        -> B confirms DONE
+        -> team_message A (X is ready, retry)
+
 ## Handling cross-boundary edit messages
 
 Sub-agents sometimes need to edit files outside their story's `## Output
@@ -714,6 +769,26 @@ expiration, not on team_check polling.
 Pattern:
   bad:  team_check, team_check, team_check (3 calls, no action)
   good: team_check (decide action) -> team_message OR team_wait
+
+### Coordination action minimum interval
+
+Two consecutive coordination-only calls (team_check, team_status)
+without an intervening action is a smell. The state of the team
+does not change between two reads with no work in between — you are
+just spending tokens to look at the same picture twice.
+
+Bad pattern:  team_check -> team_check -> team_check
+Bad pattern:  team_check -> team_status -> team_check
+Good pattern: team_check -> (team_message OR team_wait OR team_spawn
+                             OR team_shutdown OR update_plan) -> team_check
+
+If after a team_check there is genuinely nothing to do, the answer is
+team_wait — not another team_check. team_wait yields your turn until
+something changes; team_check just re-reads the static snapshot.
+
+This rule complements the team_check rate limit above: that one
+prevents multiple checks per wait cycle; this one prevents check ->
+check -> check chains across cycles when no action was taken.
 
 ### Always re-read story state — do not trust remembered state
 

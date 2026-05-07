@@ -311,29 +311,13 @@ exists. Only THEN proceed to architecture deliberation and code.
 ### After brain_search — claim the story (MANDATORY second action)
 
 Your SECOND tool call after brain_search MUST be an Edit on your story
-file. Update three fields:
-
-  Status: pending → in_progress
-  Started: <ISO 8601 timestamp — use the real current time, e.g. 2026-05-04T15:42:00Z>
-  Currently: "<short — e.g. 'loading skills + refs'>"
-
-Timestamp format: real ISO 8601 value. NEVER write literal `[HH:MM]` or
-`[HH:MM:SS]` as the Started value — that is a template placeholder that
-indicates you skipped this step.
-
-This must happen BEFORE you load any skill or read any reference.
-
-Why: the lead uses Status field + Started timestamp + Currently field
-as your proof-of-life. The lead cannot see your tool calls or thinking;
-it can only read your story file. If Status stays "pending" while you
-spend 5 minutes reading references in your head, the lead concludes you
-never started and may shutdown your slot.
+file to set Started (real ISO 8601 timestamp), Status: in_progress, and
+Currently (one-line description). This must happen BEFORE loading any skill.
+The lead cannot see your tool calls — the story file is your proof-of-life.
 
 Update Currently on phase change, not by call count. Phases are:
-reading → analyzing → writing → linting → fixing-iter-N → propose.
-Each phase change is a heartbeat. Single-line edits to the Currently
-field are cheap; not updating costs you the entire task if the lead
-times you out.
+reading → analyzing → writing → fixing-iter-N → propose.
+Each phase change is a heartbeat.
 
 ### On error — query BEFORE attempting a fix
 

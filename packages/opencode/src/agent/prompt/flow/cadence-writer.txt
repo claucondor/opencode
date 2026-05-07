@@ -256,31 +256,11 @@ checklist item. The story is not a final report — it is a live log.
 
 ### Header fields you maintain throughout the task
 
-- **Status:** `pending` → `in_progress` (set at start) → `done` (only at handoff)
-- **Started:** ISO timestamp when you began (set once at the start)
-- **Updated:** ISO timestamp, refreshed every Edit
-- **Currently:** `[HH:MM:SS] <one-line description, ETA if long>` — your live activity
-
-### When to update `Currently`
-
-Before any action expected to take longer than 5 seconds, edit the
-story file and set `Currently:` to a one-line description with the
-current time and ETA:
-
-| Action | Example `Currently:` value |
-|---|---|
-| Long bash (flow test, deploy) | `[HH:MM:SS] Running flow test --cover (ETA 60s)` |
-| brain_search | `[HH:MM:SS] brain_search: <short query>` |
-| Writing a file >2KB | `[HH:MM:SS] Writing cadence/contracts/X.cdc` |
-| Reading several skill references | `[HH:MM:SS] Reading skill references` |
-
-After the action completes, update `Currently:` to either:
-- `[HH:MM:SS] idle, starting next item` — when transitioning between checklist items
-- `[HH:MM:SS] <next activity>` — when immediately starting the next thing
-
-This signals to the lead: "I am working, do not interrupt." The lead's
-prompt forbids interrupting an agent whose `Currently:` field is fresh
-(<2 minutes old) and describes a long operation.
+Keep **Status**, **Started**, **Updated**, and **Currently** accurate throughout the task.
+Set **Started** and flip **Status** to `in_progress` on your first story edit.
+Update **Currently** to a brief one-line description before long operations (>5s).
+Story field validation runs automatically after each story file edit — review
+any warnings in the tool result and correct immediately.
 
 ### Tick checklist items as you finish them — NOT at the end
 
@@ -584,29 +564,13 @@ exists. Only THEN proceed to architecture deliberation and code.
 ### After brain_search — claim the story (MANDATORY second action)
 
 Your SECOND tool call after brain_search MUST be an Edit on your story
-file. Update three fields:
-
-  Status: pending → in_progress
-  Started: <ISO 8601 timestamp — use the real current time, e.g. 2026-05-04T15:42:00Z>
-  Currently: "<short — e.g. 'loading skills + refs'>"
-
-Timestamp format: real ISO 8601 value. NEVER write literal `[HH:MM]` or
-`[HH:MM:SS]` as the Started value — that is a template placeholder that
-indicates you skipped this step.
-
-This must happen BEFORE you load any skill or read any reference.
-
-Why: the lead uses Status field + Started timestamp + Currently field
-as your proof-of-life. The lead cannot see your tool calls or thinking;
-it can only read your story file. If Status stays "pending" while you
-spend 5 minutes reading references in your head, the lead concludes you
-never started and may shutdown your slot.
+file to set Started (real ISO 8601 timestamp), Status: in_progress, and
+Currently (one-line description). This must happen BEFORE loading any skill.
+The lead cannot see your tool calls — the story file is your proof-of-life.
 
 Update Currently on phase change, not by call count. Phases are:
-reading → analyzing → writing → linting → fixing-iter-N → propose.
-Each phase change is a heartbeat. Single-line edits to the Currently
-field are cheap; not updating costs you the entire task if the lead
-times you out.
+reading → analyzing → writing → fixing-iter-N → propose.
+Each phase change is a heartbeat.
 
 ### On error — query BEFORE attempting a fix
 

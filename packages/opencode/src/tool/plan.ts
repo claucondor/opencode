@@ -157,13 +157,18 @@ async function verifyOutputFilesExist(storyRelPath: string): Promise<string | nu
 }
 
 /**
- * Gate 4 — validate flow.json shape for workspace-setup tasks.
- * Checks required top-level keys and cross-references deployments against
- * accounts and networks — all values derived from flow.json itself, no
- * hardcoded names.
+ * Gate 4 — validate flow.json shape, phase-aware.
+ *
+ * For workspace-setup tasks: require only `networks` and `accounts` (each
+ * non-empty). `contracts` and `deployments` may be absent or empty — they
+ * will be populated by later phases (writers, deployer).
+ *
+ * For all other tasks: require all four top-level keys and cross-reference
+ * deployments against accounts and networks.
+ *
  * Returns null on success, or an error string describing the problem.
  */
-async function validateFlowJson(): Promise<string | null> {
+async function validateFlowJson(storyRelPath: string): Promise<string | null> {
   const flowJsonPath = path.join(Instance.worktree, "flow.json")
   const f = Bun.file(flowJsonPath)
   if (!(await f.exists())) {
@@ -175,10 +180,25 @@ async function validateFlowJson(): Promise<string | null> {
   } catch {
     return "flow.json is not valid JSON — parse error."
   }
-  const required = ["contracts", "networks", "accounts", "deployments"] as const
-  for (const key of required) {
-    if (!(key in parsed)) return `flow.json missing required key: "${key}"`
+
+  // Always required: networks and accounts with at least one entry each.
+  if (!parsed.networks || Object.keys(parsed.networks as Record<string, unknown>).length === 0) {
+    return "flow.json: 'networks' missing or empty"
   }
+  if (!parsed.accounts || Object.keys(parsed.accounts as Record<string, unknown>).length === 0) {
+    return "flow.json: 'accounts' missing or empty"
+  }
+
+  // Workspace-setup phase: contracts and deployments are not yet written.
+  // Accept absent, empty-object, or partially-filled deployments.
+  if (await isWorkspaceSetupTask(storyRelPath)) {
+    return null
+  }
+
+  // Strict checks for post-workspace-setup phases (writers, deployer, etc.).
+  if (!parsed.contracts) return `flow.json missing required key: "contracts"`
+  if (!parsed.deployments) return `flow.json missing required key: "deployments"`
+
   const deployments = parsed.deployments as Record<string, unknown>
   const accounts = parsed.accounts as Record<string, unknown>
   if (typeof deployments !== "object" || deployments === null) {
@@ -418,9 +438,9 @@ export const UpdatePlanTool = Tool.define("update_plan", {
             }
           }
         }
-        // Gate 4 — flow.json shape validation (workspace-setup tasks only)
+        // Gate 4 — flow.json shape validation (phase-aware)
         if (await isWorkspaceSetupTask(storyRelPath)) {
-          const flowJsonErr = await validateFlowJson()
+          const flowJsonErr = await validateFlowJson(storyRelPath)
           if (flowJsonErr) {
             return {
               title: `Cannot mark ${params.task_id} done — flow.json invalid`,

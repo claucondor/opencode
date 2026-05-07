@@ -354,6 +354,13 @@ export namespace TeamMessaging {
    * Inject a synthetic user message into a session from a teammate.
    * This is how teammates "receive" messages — as user messages
    * with a TeamMessagePart that the prompt loop will process.
+   *
+   * Coalescing: any synthetic team-message parts from the SAME sender
+   * that are still queued for the next prompt iteration (i.e. arrived
+   * after the last assistant turn) are rewritten in place to a short
+   * "superseded" marker. The recipient agent then sees only the newest
+   * message from each sender, avoiding multi-message contradiction
+   * confusion. Cross-sender messages are never coalesced.
    */
   async function injectMessage(
     sessionID: string,
@@ -370,6 +377,40 @@ export namespace TeamMessaging {
     }
     const userInfo = lastUser.info as { agent: string; model: { providerID: string; modelID: string } }
 
+    // Coalesce: find synthetic team-message parts from the same sender
+    // queued after the last assistant turn and rewrite them to terse
+    // superseded markers. This prevents the recipient from acting on
+    // contradictory messages that crossed in flight.
+    let lastAssistantIdx = -1
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].info.role === "assistant") {
+        lastAssistantIdx = i
+        break
+      }
+    }
+    const unprocessed = lastAssistantIdx === -1 ? msgs : msgs.slice(lastAssistantIdx + 1)
+    let supersededCount = 0
+    for (const m of unprocessed) {
+      if (m.info.role !== "user") continue
+      for (const part of m.parts) {
+        if (part.type !== "text") continue
+        if (!part.synthetic) continue
+        const meta = part.metadata
+        if (!meta || meta.fromName !== fromName) continue
+        if (meta.superseded === true) continue
+        const supersededText =
+          `<system-reminder>\n` +
+          `Superseded message from ${fromName} — see the newer message from ${fromName} below.\n` +
+          `</system-reminder>`
+        await Session.updatePart({
+          ...part,
+          text: supersededText,
+          metadata: { ...meta, superseded: true },
+        })
+        supersededCount++
+      }
+    }
+
     const msgId = Identifier.ascending("message")
     await Session.updateMessage({
       id: msgId,
@@ -380,14 +421,32 @@ export namespace TeamMessaging {
       time: { created: Date.now() },
     })
 
+    const finalText =
+      supersededCount > 0
+        ? reminderText(fromName, text) +
+          `\n<system-note>This is the canonical message from ${fromName}. ${supersededCount} earlier ` +
+          `message(s) from ${fromName} were superseded — ignore those, act on this one.</system-note>`
+        : reminderText(fromName, text)
+
     await Session.updatePart({
       id: Identifier.ascending("part"),
       messageID: msgId,
       sessionID,
       type: "text",
-      text: reminderText(fromName, text),
+      text: finalText,
       synthetic: true,
-      ...(inboxMessageId ? { metadata: { inboxMessageId } } : {}),
+      metadata: {
+        ...(inboxMessageId ? { inboxMessageId } : {}),
+        fromName,
+      },
     })
+
+    if (supersededCount > 0) {
+      log.info("coalesced messages from same sender", {
+        sessionID,
+        fromName,
+        superseded: supersededCount,
+      })
+    }
   }
 }

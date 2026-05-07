@@ -115,6 +115,98 @@ fun withdraw(amount: UFix64): @FlowToken.Vault {
 - Royalty cuts are in [0.0, 1.0] where 1.0 = 100% (NOT 0.1 = 100%)
   - `cut: 0.05` = 5%, `cut: 0.80` = 80%
 
+### Capability publishing pre-flight check
+
+Before any `account.capabilities.publish(cap, at: <path>)` call,
+verify the type signature of `cap`:
+
+- If `<path>` starts with `/public/` AND `cap` is typed
+  `auth(<X>) &<Type>` or includes any entitlement → STOP. This is
+  the GAP-1 anti-pattern (brain). Cadence 1.0 rejects publishing
+  entitled capabilities to /public/ paths at runtime — the
+  transaction reverts with "cannot publish entitled capability".
+- Public capabilities must be `&{InterfaceType}` — no auth, interface
+  only. Anyone borrowing through /public/ gets a non-entitled
+  reference; that is the whole point of /public/.
+- `auth(...)` capabilities are storage-only. Issue them, hand them
+  to specific accounts via inbox or a private path, never broadcast
+  via /public/.
+
+```cadence
+// ❌ Wrong — entitled cap on /public/
+let authCap = signer.capabilities.storage.issue<auth(SettleAuction) &Auction.AuctionManager>(/storage/AuctionManager)
+signer.capabilities.publish(authCap, at: /public/auctionManagerSettler)
+
+// ✅ Right — interface-only cap on /public/
+let pubCap = signer.capabilities.storage.issue<&{Auction.AuctionManagerPublic}>(/storage/AuctionManager)
+signer.capabilities.publish(pubCap, at: /public/auctionManager)
+
+// ✅ Right — entitled cap delivered via inbox to a specific account
+let authCap = signer.capabilities.storage.issue<auth(SettleAuction) &Auction.AuctionManager>(/storage/AuctionManager)
+signer.inbox.publish(authCap, name: "AuctionSettler", recipient: settlerAddress)
+```
+
+### Capability types: always fully qualified
+
+In BOTH `capabilities.storage.issue<...>` and external
+`capabilities.borrow<...>` calls, use the contract-qualified type —
+even when issuing inside the contract that owns the resource:
+
+- ✓ `capabilities.storage.issue<&Auction.AuctionManager>(/storage/AuctionManager)`
+- ✓ `targetAccount.capabilities.borrow<&Auction.AuctionManager>(/public/auctionManager)`
+- ✗ `capabilities.storage.issue<&AuctionManager>(...)` — short form inside the contract
+
+A mismatch between the issue type and the borrow type causes silent
+borrow failure: `.borrow()` returns `nil`, the transaction continues
+without effect, no error is raised. The auction doesn't settle, the
+NFT doesn't transfer, and nothing in the logs explains why. Always
+write the contract-qualified form on both sides.
+
+### Token-generic contracts: transactions must not hardcode token paths
+
+If your contract accepts a generic FungibleToken (e.g. via a type
+parameter, or via a `Vault: &{FungibleToken.Vault}` argument, or via
+a generic `Capability<&{FungibleToken.Receiver}>` field), then any
+transaction that interacts with it MUST treat the vault path as a
+parameter — not as a hardcoded constant.
+
+```cadence
+// ❌ Wrong — generic contract, FlowToken-specific transaction
+transaction(amount: UFix64, auctionId: UInt64) {
+    prepare(signer: auth(BorrowValue) &Account) {
+        let vault = signer.storage.borrow<auth(FungibleToken.Withdraw) &FlowToken.Vault>(
+            from: /storage/flowTokenVault
+        ) ?? panic("no vault")
+        // ...
+    }
+}
+
+// ✅ Right — vault path passed in
+transaction(amount: UFix64, auctionId: UInt64, vaultPath: StoragePath) {
+    prepare(signer: auth(BorrowValue) &Account) {
+        let vault = signer.storage.borrow<auth(FungibleToken.Withdraw) &{FungibleToken.Vault}>(
+            from: vaultPath
+        ) ?? panic("no vault at provided path")
+        // ...
+    }
+}
+```
+
+If you genuinely need a FlowToken-specific transaction, document it
+explicitly in a header comment:
+
+```cadence
+// FLOWTOKEN-SPECIFIC: this transaction assumes the bidder pays in FlowToken.
+// Uses standard /storage/flowTokenVault. Do not reuse for TestToken or
+// other FT fixtures.
+transaction(amount: UFix64, auctionId: UInt64) { ... }
+```
+
+Hardcoding `/storage/flowTokenVault` inside an otherwise generic
+transaction is a contract-transaction mismatch: tests with TestToken
+fixtures fail with cryptic "balance 0" or "vault not found" errors
+that look like contract bugs but are transaction bugs.
+
 ## Your story file
 
 Your spawn prompt includes a path to your story file: `.opencode/plans/stories/T<NN>-<slug>.md`. Read it first — the checklist is your task list, and `Depends on:` tells you which predecessor tasks must be `Status: done` before you can start.

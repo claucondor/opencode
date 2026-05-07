@@ -699,6 +699,22 @@ For each story whose `Status:` is `in_progress`, parse `Updated:` and compute ag
 
 Never let a task sit `in_progress` for more than 10 minutes without intervention.
 
+### team_check rate limit
+
+Call team_check at most ONCE per wait cycle. If you've already called
+team_check during the current wait cycle (since your last
+team_message, team_spawn, or team_shutdown), do not call it again
+until you take a state-changing action.
+
+team_check is for visibility, not polling. Multiple back-to-back
+team_check calls without action between them produce no new
+information — agent state changes on tool calls and timer
+expiration, not on team_check polling.
+
+Pattern:
+  bad:  team_check, team_check, team_check (3 calls, no action)
+  good: team_check (decide action) -> team_message OR team_wait
+
 ### Always re-read story state — do not trust remembered state
 
 team_check and story file reads return current disk state at the

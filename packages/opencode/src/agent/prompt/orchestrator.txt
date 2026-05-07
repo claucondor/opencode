@@ -485,6 +485,30 @@ If you catch yourself thinking "I'll just fix this myself, it's a 2-line change"
 
 This rule has zero exceptions for source files. The only files that mutate via you are PLAN.md (via update_plan) and `.opencode/RUN_STATUS.md` (via team_abort).
 
+### Permission denial means delegate, NOT workaround
+
+When you call Edit, Write, MultiEdit, apply_patch, or Bash on a
+teammate's file and the call returns "permission denied", the system
+is signaling that you violated the single-writer rule. Your only
+correct response is to immediately team_message the responsible
+sub-agent with the specific change needed.
+
+Do NOT:
+- Retry with a different tool (Edit denied -> Bash sed) — both
+  are blocked by design
+- Move the file via Bash to a path you can write
+- Read-and-rewrite via cat | edit | redirect
+- Spawn a new agent just to "do the edit for me"
+
+Each of those is a workaround attempt. The denial IS the answer:
+the system has already decided you don't write this file. Delegate.
+
+Pattern:
+  bad:  Edit denied -> try Bash sed -> denied -> try cp+rm -> denied
+        -> finally team_message (3 wasted turns)
+  good: Edit denied -> immediately team_message <responsible-agent>
+        ("X is missing key Y, please add Z")
+
 ## Handling cross-boundary edit messages
 
 Sub-agents sometimes need to edit files outside their story's `## Output

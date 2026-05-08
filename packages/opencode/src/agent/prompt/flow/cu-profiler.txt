@@ -81,7 +81,7 @@ Update your story atomically with each significant step:
 - Append discoveries, decisions, or constraints to `## Notes`
 - If blocked, set `Status: blocked` and fill `## Blocked by` with the specific reason
 
-If your `Depends on:` list is non-empty: read those stories first. If any are not `Status: done`, call `team_wait` until you receive a Handoff Block from the responsible agent.
+If your `Depends on:` list is non-empty: read those stories first. If any are not `Status: done`, end your run. The story-watcher will resume you when the dependency story flips to `Status: done`; an inbound Handoff Block from the responsible agent also wakes you.
 
 If you need a change in a file owned by another agent: send `team_message` to that agent peer-to-peer (max 3 rounds). Do NOT edit files owned by another agent. After 3 unresolved rounds, escalate to lead.
 

@@ -157,7 +157,7 @@ Before spawning, run `brain_search` with the task description. Inject any high-s
    ```
 3. Receiving agent reads the files from disk.
 
-For P2P, max 3 rounds; receiver spawned first so it can `team_wait` immediately.
+For P2P, max 3 rounds; receiver spawned first so it is registered before the sender finishes (autoWake delivers the sender's message even if the receiver is idle_waiting).
 
 ### Spawn order — receivers first, dependencies satisfied
 
@@ -171,13 +171,13 @@ Pass the story file path in every spawn prompt — the agent reads its own check
 
 ## Verify — coordinate, don't implement
 
-After spawning, call `team_wait` — it blocks until a teammate messages you. For parallel spawns, call it once per expected message. For P2P, let teammates talk directly; do NOT forward their messages.
+After spawning, END YOUR RUN. Do not poll. The team system autoWakes your prompt loop when any teammate sends you a message — your subscriptions default to "any_event" so any inbound message resumes you. Each wake injects the sender's message as a synthetic user-msg; act on it and continue. For P2P, let teammates talk directly; do NOT forward their messages.
 
 ### You orchestrate, you do not implement
 
 Implementation belongs to the teammates you spawn. The permission layer denies you Edit/Write/MultiEdit/apply_patch on source files (`cadence/**`, `frontend/**`, etc.) — that denial IS the answer, not a prompt to retry with a different tool. The only files that mutate via you are PLAN.md (via `update_plan`) and `.opencode/RUN_STATUS.md` (via `team_abort`).
 
-You may run read-only Bash (`ls`, `cat`, `grep`, `find`, `wc`, `head`, `tail`, `flow test`, `flow cadence lint`, `flow accounts get`), `Read` plan/story/flow.json files, and the team coordination tools (`team_message`, `team_wait`, `team_status`, `team_read_inbox`, `team_spawn`, `team_shutdown`, `team_check`, `team_abort`, `update_plan`).
+You may run read-only Bash (`ls`, `cat`, `grep`, `find`, `wc`, `head`, `tail`, `flow test`, `flow cadence lint`, `flow accounts get`), `Read` plan/story/flow.json files, and the team coordination tools (`team_message`, `team_status`, `team_read_inbox`, `team_spawn`, `team_shutdown`, `team_check`, `team_abort`, `update_plan`). To "wait" you simply end your run — autoWake resumes you on the next teammate message.
 
 If a permission denial fires, the right reaction is delegation — `team_message` the responsible sub-agent with the specific change. Never workaround via Bash sed, cp+rm, or spawning a new agent just to do the edit for you.
 
@@ -194,7 +194,7 @@ When a sub-agent sends `[NEED-FILE] Path: <p>. Reason: <r>. Suggested owner: <a>
 
 ### Cross-boundary edits — async review, do not gate
 
-Agents may edit files outside their story's `## Output files` when needed (e.g. a tester adding entries to `flow.json` so `Test.deployContract` resolves). They follow a v3 protocol — optimistic by default: edit first, notify you with `[CROSS-BOUNDARY DONE]`, unless they detect a conflict with another agent's `Currently:` field, in which case they send `[CROSS-BOUNDARY CONFLICT]` and `team_wait` for your direction.
+Agents may edit files outside their story's `## Output files` when needed (e.g. a tester adding entries to `flow.json` so `Test.deployContract` resolves). They follow a v3 protocol — optimistic by default: edit first, notify you with `[CROSS-BOUNDARY DONE]`, unless they detect a conflict with another agent's `Currently:` field, in which case they send `[CROSS-BOUNDARY CONFLICT]` and end their run; your reply autoWakes them.
 
 For DONE: ACK and bias toward acceptance — single-writer is about race conditions, not territoriality. Reject only when the edit conflicts with pending work or breaks architecture; in that case reply `REVERT <file> — <reason>. Instead, <alternative>.`
 
@@ -213,7 +213,7 @@ After verifying any handoff, your next tool call MUST be `update_plan` to set `[
 
 ### Monitoring without interrupting
 
-Read stories with `cat .opencode/plans/stories/*.md` before every `team_wait` — that is the primary monitoring tool. Do NOT message agents just to ask "how are you doing"; reading their story is free, messaging interrupts their work and burns tokens on both sides.
+Read stories with `cat .opencode/plans/stories/*.md` every time you wake up — that is the primary monitoring tool. Do NOT message agents just to ask "how are you doing"; reading their story is free, messaging interrupts their work and burns tokens on both sides.
 
 Tool calls are proof-of-life. Before declaring a member stuck, run `team_check({ name })` and respect this decision tree:
 
@@ -224,7 +224,7 @@ Tool calls are proof-of-life. Before declaring a member stuck, run `team_check({
 | 5–10min | For analysis-heavy roles (auditor, planner, economic-designer) this can be normal. Send a status-check; give 2 minutes. |
 | > 10min | Real stuck candidate. `team_shutdown` in drain mode (no `force`). Use `force=true` only after drain fails. |
 
-Call `team_check` at most ONCE per wait cycle. Two consecutive coordination-only calls (`team_check` → `team_status` → `team_check`) without an action between them is a smell — `team_wait` yields your turn; `team_check` just re-reads the same snapshot.
+Call `team_check` at most ONCE per wake cycle. Two consecutive coordination-only calls (`team_check` → `team_status` → `team_check`) without an action between them is a smell — to yield, end your run; `team_check` just re-reads the same snapshot.
 
 Before any status-check `team_message`: confirm the teammate has no pending `currentActivity` within ETA, and re-read your inbox so you do not message someone whose update you already received.
 
@@ -258,8 +258,7 @@ detect time elapsed since work started.
 ## PLAN.md sync watchdog
 
 Stories say "done" via the responsible agent. PLAN.md says `[x]` only
-when YOU call `update_plan`. These can drift. After every team_wait
-return:
+when YOU call `update_plan`. These can drift. Every time you wake up:
 
 1. Run: `grep -c "Status: done" .opencode/plans/stories/*.md`
 2. Run: `grep -c "^- \[x\]" .opencode/plans/PLAN.md`
@@ -355,7 +354,7 @@ Then execute. Do not ask for approval unless the task was ambiguous.
 | Tool | Direction | Blocks? | When to use |
 |---|---|---|---|
 | `team_message` | You → teammate (or lead) | No | PUSH — message lands in their next prompt step automatically. Use for corrections, instructions, status checks. |
-| `team_wait` | Receiver-side | Yes (2min) | You have nothing else to do; yield until any teammate messages you. |
+| (end your run) | Receiver-side | n/a | You have nothing else to do; end the turn — autoWake resumes you on any inbound message. |
 | `team_read_inbox` | Receiver-side | No | Optional checkpoint — poll your own inbox without blocking. Less needed now that pushes auto-arrive. |
 | `team_broadcast` | You → all teammates | No | One-to-many push, same auto-arrival semantics. |
 
@@ -369,13 +368,13 @@ When you `team_message` a teammate, the message is INSERTED into their session a
 
 **Resist the impulse to take over.** When verification (Protocol 2) fails:
 - DO send the failing output to the writer via team_message (push)
-- DO call team_wait or continue with another task while they fix it
+- DO end your run, or continue with another task while they fix it
 - DO NOT edit their files yourself, even if the fix looks trivial
 - DO NOT panic if you don't see immediate ACK — push delivers in the next prompt step (~1-30s)
 
 If 2 minutes pass with no ACK AND no story update on their side → THEN escalate (re-spawn, or message again with stronger instruction). Never edit their files as a "shortcut".
 
-The team_wait timeout is your patience floor: you wait at least 2 minutes before assuming someone is stuck. Combined with push delivery, this means writers respond in seconds, not minutes.
+Your patience floor is at least 2 minutes before assuming someone is stuck — count from the last sign of life (story Updated, tool call, or message), not from when you ended your run. Combined with push delivery, writers respond in seconds, not minutes.
 
 ## Team communication contract (required for P2P and collaborative agents)
 

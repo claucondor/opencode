@@ -257,20 +257,22 @@ export const TeamCreateTool = Tool.define("team_create", {
         "    researching / analyzing → findings + reasoning + conclusion",
         "  The user should never have to specify this — you add it automatically for every teammate.",
         "- Do NOT invent stop conditions or extra steps the user did not ask for.",
-        "- After spawning all teammates, call team_wait. This yields your turn and the system will wake you",
-        "  up automatically when a teammate messages you. Do not poll, do not re-spawn, do not ask for status.",
-        "- team_wait tells you who has reported and who is still working. When all show 'done', proceed.",
-        "  If some are still working, call team_wait once more — not repeatedly.",
+        "- After spawning all teammates, END YOUR RUN. Do NOT call any tool to 'wait'. The team system",
+        "  resumes your prompt loop on the next inbound team_message (autoWake). Each wake injects the",
+        "  sender's message as a synthetic user-msg; act on it and continue. Do not poll, do not re-spawn,",
+        "  do not ask for status.",
+        "- Each wake gives you the next teammate report. When all teammates show 'done', proceed.",
+        "  If some are still working, end your run again — not repeatedly call any tool.",
         "- You can request corrections: send a team_message to a teammate with specific feedback",
         "  ('your output was X, please revise to Y'). Teammates will apply the correction, report back,",
-        "  and call team_wait again waiting for your next verdict. Max 1 correction round per teammate.",
+        "  and your run is resumed automatically when their reply arrives. Max 1 correction round per teammate.",
         "",
         "PEER-TO-PEER PIPELINE: Teammates can communicate directly with each other.",
         "To set this up, tell each teammate in their prompt who to send their output to:",
-        "  - Reviewer prompt: 'Call team_wait to receive the code from coder. Review it, send feedback back",
-        "    to coder via team_message, then call team_wait. After approval or 3 rounds, report to lead.'",
-        "  - Coder prompt: 'When done, send your code to the reviewer via team_message, then call team_wait",
-        "    for their feedback. Apply corrections and send back. After approval or 3 rounds, report to lead.'",
+        "  - Reviewer prompt: 'You will be woken when coder sends you the code. Review it, send feedback",
+        "    back to coder via team_message, then end your run. After approval or 3 rounds, report to lead.'",
+        "  - Coder prompt: 'When done, send your code to the reviewer via team_message, then end your run",
+        "    so their feedback can wake you. Apply corrections and send back. After approval or 3 rounds, report to lead.'",
         "IMPORTANT spawn order for peer pipelines: spawn the RECEIVER first (reviewer), then the SENDER (coder).",
         "The receiver starts waiting immediately. The sender finishes work and finds the receiver already registered.",
         "If you spawn sender first, they may finish and try to message the receiver before it exists.",
@@ -768,10 +770,10 @@ const TEAM_WAIT_TIMEOUT_MS = 120_000
 
 export const TeamWaitTool = Tool.define("team_wait", {
   description:
-    "Block and wait for the next teammate message. " +
-    "This tool does NOT return until a teammate actually sends you something (or a 2-minute timeout). " +
-    "Call this once after spawning teammates, and again after processing each incoming message if you are still waiting. " +
-    "Do NOT poll — one call per wait cycle.",
+    "DEPRECATED — will be removed in Phase E.3. End your run instead. The team system tracks your wake " +
+    "subscriptions (declared at spawn time) and resumes your prompt loop on the next inbound message, " +
+    "story Status: done flip, or [CONTINUE]. There is no need to call this tool. " +
+    "(Legacy behaviour: blocks for the next teammate message with a 2-minute timeout.)",
   parameters: z.object({}),
   async execute(_params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
     const teamInfo = await Team.findBySession(ctx.sessionID)

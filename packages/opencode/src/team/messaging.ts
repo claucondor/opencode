@@ -58,7 +58,8 @@ export namespace TeamMessaging {
 
       if (!member) {
         // Race condition: recipient may not be registered yet (e.g., spawned after sender started).
-        // Write to inbox only — team_wait will deliver on first call when session starts.
+        // Write to inbox only — the message is durable and will be picked up via inbox recovery
+        // or autoWake injection once the session starts.
         const inboxId = messageId()
         await Inbox.write(input.teamName, input.to, {
           id: inboxId,

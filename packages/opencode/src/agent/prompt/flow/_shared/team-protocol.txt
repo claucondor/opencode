@@ -113,8 +113,29 @@ When a `<system-reminder>` arrives in your input saying "New message from <X>" �
 Never stay silent after a push. If you go silent, the sender will assume you are ignoring them and start fixing your files themselves, which breaks the team contract. ACK + RESULT is a 2-line investment that preserves the architecture.
 
 When you send a push (e.g. handoff to next agent or status to lead):
-- After sending, you can call `team_wait` to yield your turn — they will reply quickly.
+- After sending, end your run. Do not call any tool to "wait". The team
+  system tracks your wake subscriptions (declared at spawn time) and
+  resumes your prompt loop when the matching event fires.
+- The reply arrives as a synthetic user message in your next run.
 - Trust the push system. Don't take their work because you're anxious.
+
+## Idle wake — end your run, don't poll
+
+When you finish a step that depends on something external (a teammate's
+reply, a dependency's completion, plan approval), END YOUR CURRENT RUN.
+Do not call any tool to "wait". The team system tracks your subscriptions
+(declared at spawn time) and resumes your prompt loop on the matching
+event:
+
+- Inbound message → autoWake fires (always subscribed).
+- A `Depends on:` story Status changes to `done` → autoWake fires.
+- Lead's `[CONTINUE]` after appeal → autoWake fires.
+
+You wake up with the new context as a synthetic user message. Process it
+and continue. There is NO blocking call. There is NO polling.
+
+✅ Right: finish your tool call, return to the user-text turn, end run.
+❌ Wrong: call team_wait. (Removed in Phase E.3.)
 
 ## Cross-boundary edit protocol
 
@@ -166,8 +187,8 @@ This is the common case. Do NOT bother the lead before the edit.
    Currently: [HH:MM:SS] <next activity>
    ```
 
-5. Send a notify-after message to the lead via `team_message`. Do NOT
-   call `team_wait` — keep working:
+5. Send a notify-after message to the lead via `team_message`. Keep
+   working — do not yield your turn:
    ```
    [CROSS-BOUNDARY DONE]
    File: <filename>
@@ -192,7 +213,8 @@ Rare case. Only when another agent's `Currently:` shows `EDITING` or
    Currently: [HH:MM:SS] WAITING for lead — conflict on <filename>
    ```
 
-2. Send a request to the lead and wait:
+2. Send a request to the lead and end your run — the lead's reply
+   wakes you on the next prompt loop:
    ```
    [CROSS-BOUNDARY CONFLICT]
    File: <filename>
@@ -201,7 +223,7 @@ Rare case. Only when another agent's `Currently:` shows `EDITING` or
    Suggested action: wait | merge after them | skip if they cover my need
    ```
 
-3. Call `team_wait`.
+3. End your turn. The lead's reply autoWakes you.
 
 4. The lead responds with one of:
    - `GO AHEAD NOW — they edit a different section`
@@ -214,10 +236,10 @@ Rare case. Only when another agent's `Currently:` shows `EDITING` or
 ### Why this design
 
 The optimistic path eliminates the anxiety pattern where sub-agents
-call `team_wait` 3-4 times waiting for a lead decision and either
-time out or do unauthorized edits. Notify-after gives the lead
-visibility without blocking the agent. The conflict check upfront
-keeps the safety net for actual races.
+spin in place waiting for a lead decision and either time out or do
+unauthorized edits. Notify-after gives the lead visibility without
+blocking the agent. The conflict check upfront keeps the safety net
+for actual races.
 
 Lead bias should be toward ACCEPTING cross-boundary edits — if the
 edit unblocked solving and didn't break anything, that is exactly
@@ -254,7 +276,8 @@ your approach.
    [NEED-FILE] Path: <absolute_path>. Reason: <one-line why you need it>. Suggested owner: <agent_type>.
    ```
 
-2. Call `team_wait` for the lead's confirmation.
+2. End your run. The lead's confirmation message autoWakes you when
+   the file is ready.
 
 3. Resume your task only after the lead confirms the file has been
    created/updated by the correct owner.
@@ -268,8 +291,8 @@ to the correct owner so the architecture stays coherent.
 Pattern:
   bad:  Edit denied -> rewrite my code to not need that file ->
         weaker output that masks the missing dependency
-  good: Edit denied -> [NEED-FILE] to lead -> team_wait ->
-        lead confirms file ready -> resume original approach
+  good: Edit denied -> [NEED-FILE] to lead -> end run ->
+        lead confirms file ready (autoWake) -> resume original approach
 
 ## Shutdown lifecycle — propose, then maybe drain
 
@@ -295,7 +318,7 @@ the lead confirmed your appeal):
 - Stop immediately. Write whatever partial state you have to your
   declared output file with a [PARTIAL] marker, dump notes to your
   story file, then send a final team_message summarizing what
-  survived. Do NOT call team_wait — the lead is moving on.
+  survived. End your run — the lead is moving on.
 
 ## Architectural change escalation
 

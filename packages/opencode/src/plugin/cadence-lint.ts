@@ -3,6 +3,13 @@ import { Log } from "../util/log"
 import * as path from "path"
 import { Instance } from "../project/instance"
 
+// TODO(brain): when `flow cadence lint` reports errors, also call brain_search
+// (framework=flow-orchestration) with the error symptoms and inject the brain's
+// top match alongside the lint diagnostic. e.g. "cannot find type
+// NonFungibleToken.INFT" → brain returns "INFT was removed in Cadence 1.0; use
+// &{NonFungibleToken.NFT}". This auto-builds brain coverage for compile-error
+// patterns and gives agents the fix at hand. Implement as a separate change.
+
 const log = Log.create({ service: "plugin.cadence-lint" })
 
 const LINT_TOOLS = new Set(["edit", "write", "multiedit", "apply_patch"])
@@ -39,7 +46,14 @@ function cdcPathsFromBeforeArgs(tool: string, args: any): string[] {
   return paths
 }
 
-async function runCadenceLint(filePath: string): Promise<string | null> {
+type LintResult =
+  | { kind: "passed"; message: string }
+  | { kind: "failed"; message: string }
+  | { kind: "skipped"; message: string }
+  | { kind: "soft-error"; message: string }
+  | { kind: "unavailable" }
+
+async function runCadenceLint(filePath: string): Promise<LintResult> {
   let proc: ReturnType<typeof Bun.spawn> | undefined
   try {
     proc = Bun.spawn(["flow", "cadence", "lint", filePath], {
@@ -52,7 +66,10 @@ async function runCadenceLint(filePath: string): Promise<string | null> {
 
     if (raceResult === "timeout") {
       proc.kill()
-      return "\n--- Cadence lint: timed out (>30s) — skipping diagnostic ---"
+      return {
+        kind: "skipped",
+        message: "\n--- Cadence lint: timed out (>30s) — skipping diagnostic ---",
+      }
     }
 
     const [stdoutText, stderrText] = await Promise.all([
@@ -63,7 +80,10 @@ async function runCadenceLint(filePath: string): Promise<string | null> {
     const exitCode = proc.exitCode ?? 0
 
     if (exitCode === 0) {
-      return "\n--- Cadence lint: passed (0 errors) ---"
+      return {
+        kind: "passed",
+        message: "\n--- Cadence lint: passed (0 errors) ---",
+      }
     }
 
     // Lint reported errors — truncate to MAX_LINT_LINES
@@ -73,16 +93,22 @@ async function runCadenceLint(filePath: string): Promise<string | null> {
         ? lines.slice(0, MAX_LINT_LINES).join("\n") + `\n... (${lines.length - MAX_LINT_LINES} more lines)`
         : combined
 
-    return `\n\n--- Cadence lint diagnostic ---\n${excerpt}`
+    return {
+      kind: "failed",
+      message: `\n\n--- Cadence lint diagnostic ---\n${excerpt}`,
+    }
   } catch (err: any) {
     // flow binary not available or spawn error — quiet warning
     const msg = err instanceof Error ? err.message : String(err)
     if (msg.includes("No such file") || msg.includes("ENOENT") || msg.includes("not found")) {
       log.info("flow binary not found — cadence lint skipped")
-      return null
+      return { kind: "unavailable" }
     }
     log.error("cadence lint error", { error: msg })
-    return `\n--- Cadence lint: error running linter (${msg.slice(0, 80)}) ---`
+    return {
+      kind: "soft-error",
+      message: `\n--- Cadence lint: error running linter (${msg.slice(0, 80)}) ---`,
+    }
   }
 }
 
@@ -116,12 +142,30 @@ export async function CadenceLintPlugin(_input: PluginInput): Promise<Hooks> {
 
       if (cdcPaths.length === 0) return
 
-      // Run lint on each affected .cdc file, append diagnostics
+      // Run lint on each affected .cdc file. Append diagnostics to output, and
+      // if any file fails lint, throw to convert the tool result into a tool
+      // error — the file is on disk but the operation must NOT appear to
+      // succeed. The agent must Edit the file to fix every reported error
+      // before any other tool call.
+      const failures: string[] = []
       for (const filePath of cdcPaths) {
-        const diagnostic = await runCadenceLint(filePath)
-        if (diagnostic !== null) {
-          output.output = (output.output ?? "") + diagnostic
+        const result = await runCadenceLint(filePath)
+        if (result.kind === "unavailable") continue
+        output.output = (output.output ?? "") + result.message
+        if (result.kind === "failed") {
+          failures.push(`${path.basename(filePath)}:\n${result.message.trim()}`)
         }
+      }
+
+      if (failures.length > 0) {
+        const summary = failures
+          .map((f) => f.replace(/^\s*--- Cadence lint diagnostic ---\s*/m, ""))
+          .join("\n\n")
+        throw new Error(
+          `Cadence lint reported errors — file was written but is invalid. ` +
+            `Re-Edit the file to fix every reported error before any other tool call. ` +
+            `Do not report DONE until the next save lints clean.\n\n${summary}`,
+        )
       }
     },
   }

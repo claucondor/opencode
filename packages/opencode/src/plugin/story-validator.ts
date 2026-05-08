@@ -33,10 +33,19 @@ const PLACEHOLDER_TIMESTAMPS = new Set([
 
 const IN_PROGRESS_OR_BEYOND = new Set(["in_progress", "done", "blocked", "shutdown_drained", "shutdown_forced"])
 
+const DONE_GATE_LINT_TIMEOUT_MS = 30_000
+const DONE_GATE_TEST_TIMEOUT_MS = 180_000
+const MAX_DIAGNOSTIC_LINES = 80
+
 /**
- * Pending call map: callID → story file absolute paths.
+ * Pending entry: story file paths plus the previous Status of each story
+ * (read from disk in tool.execute.before so we can detect transitions).
  */
-const pending = new Map<string, string[]>()
+type PendingEntry = {
+  path: string
+  prevStatus: string | null
+}
+const pending = new Map<string, PendingEntry[]>()
 
 function storyPathsFromBeforeArgs(tool: string, args: any): string[] {
   const worktree = Instance.worktree
@@ -69,6 +78,50 @@ function parseStoryHeader(content: string): Record<string, string> {
     }
   }
   return fields
+}
+
+/**
+ * Parse the `## Output files` section. Each non-empty bullet line that looks
+ * like a path is returned. Lines containing "(none)" or "—" are skipped.
+ */
+function parseOutputFiles(content: string): string[] {
+  const lines = content.split("\n")
+  let inSection = false
+  const out: string[] = []
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (/^##\s+Output files\b/i.test(line)) {
+      inSection = true
+      continue
+    }
+    if (inSection && /^##\s+/.test(line)) {
+      // next H2 — stop
+      break
+    }
+    if (!inSection) continue
+    if (line === "" || line === "—" || line === "-" || /\(none\)/i.test(line)) continue
+    // strip leading bullet
+    const cleaned = line.replace(/^[-*]\s+/, "").trim()
+    if (cleaned === "") continue
+    // strip backticks if present
+    const unquoted = cleaned.replace(/^`(.+)`$/, "$1").trim()
+    // ignore lines that look like prose (contain whitespace and no slash/extension)
+    if (!unquoted.includes("/") && !/\.[a-zA-Z]+$/.test(unquoted)) continue
+    out.push(unquoted)
+  }
+  return out
+}
+
+async function readPrevStatus(filePath: string): Promise<string | null> {
+  try {
+    const file = Bun.file(filePath)
+    if (!(await file.exists())) return null
+    const content = await file.text()
+    const fields = parseStoryHeader(content)
+    return fields["Status"] ?? null
+  } catch {
+    return null
+  }
 }
 
 function validateStoryFields(filePath: string, content: string): string[] {
@@ -137,14 +190,114 @@ async function checkStoryFile(filePath: string): Promise<string | null> {
   }
 }
 
+type CmdResult =
+  | { kind: "passed"; output: string }
+  | { kind: "failed"; output: string }
+  | { kind: "skipped"; output: string }
+  | { kind: "unavailable" }
+
+async function runOnce(cmd: string[], timeoutMs: number, cwd?: string): Promise<CmdResult> {
+  let proc: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    proc = Bun.spawn(cmd, {
+      cwd: cwd ?? Instance.worktree,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), timeoutMs))
+    const raceResult = await Promise.race([proc.exited, timeout])
+    if (raceResult === "timeout") {
+      proc.kill()
+      return { kind: "skipped", output: `command \`${cmd.join(" ")}\` timed out (>${Math.round(timeoutMs / 1000)}s)` }
+    }
+    const [stdoutText, stderrText] = await Promise.all([
+      Bun.readableStreamToText(proc.stdout as ReadableStream),
+      Bun.readableStreamToText(proc.stderr as ReadableStream),
+    ])
+    const combined = (stdoutText + stderrText).trim()
+    const exitCode = proc.exitCode ?? 0
+    if (exitCode === 0) return { kind: "passed", output: combined }
+    return { kind: "failed", output: combined }
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (msg.includes("No such file") || msg.includes("ENOENT") || msg.includes("not found")) {
+      return { kind: "unavailable" }
+    }
+    return { kind: "failed", output: `error spawning \`${cmd.join(" ")}\`: ${msg.slice(0, 200)}` }
+  }
+}
+
+function truncate(text: string, maxLines: number): string {
+  const lines = text.split("\n")
+  if (lines.length <= maxLines) return text
+  return lines.slice(0, maxLines).join("\n") + `\n... (${lines.length - maxLines} more lines)`
+}
+
+/**
+ * Run `flow cadence lint` on every .cdc file in `outputFiles`, then run
+ * `flow test` once. Returns a list of failure descriptions (empty = all green).
+ * Returns null if the flow binary is unavailable (gate is silently skipped).
+ */
+async function runDoneGate(outputFiles: string[]): Promise<string[] | null> {
+  const failures: string[] = []
+  const worktree = Instance.worktree
+  let flowSeen = false
+
+  // Lint each .cdc Output file
+  for (const out of outputFiles) {
+    if (!out.endsWith(".cdc")) continue
+    const abs = path.isAbsolute(out) ? out : path.join(worktree, out)
+    const exists = await Bun.file(abs).exists().catch(() => false)
+    if (!exists) {
+      failures.push(`Output file declared but missing on disk: ${out}`)
+      continue
+    }
+    const res = await runOnce(["flow", "cadence", "lint", abs], DONE_GATE_LINT_TIMEOUT_MS)
+    if (res.kind === "unavailable") return null
+    flowSeen = true
+    if (res.kind === "failed") {
+      failures.push(`flow cadence lint ${out}:\n${truncate(res.output, MAX_DIAGNOSTIC_LINES)}`)
+    } else if (res.kind === "skipped") {
+      failures.push(`flow cadence lint ${out}: ${res.output}`)
+    }
+  }
+
+  // Run the full flow test suite (no --name)
+  const testRes = await runOnce(["flow", "test"], DONE_GATE_TEST_TIMEOUT_MS)
+  if (testRes.kind === "unavailable") {
+    // If lint ran but flow test cannot, that is suspicious — but we mirror
+    // the cadence-lint pattern of soft-skip when flow binary is missing.
+    if (!flowSeen) return null
+    failures.push("flow test: binary became unavailable mid-gate")
+  } else if (testRes.kind === "failed") {
+    failures.push(`flow test:\n${truncate(testRes.output, MAX_DIAGNOSTIC_LINES)}`)
+  } else if (testRes.kind === "skipped") {
+    failures.push(`flow test: ${testRes.output}`)
+  } else if (testRes.kind === "passed") {
+    // Treat "no tests found" as a soft pass — repos may legitimately have
+    // no test directory yet (e.g., during initial workspace bring-up).
+  }
+
+  return failures
+}
+
 export async function StoryValidatorPlugin(_input: PluginInput): Promise<Hooks> {
   return {
     "tool.execute.before": async (input, output) => {
       if (!STORY_TOOLS.has(input.tool)) return
       const paths = storyPathsFromBeforeArgs(input.tool, output.args)
-      if (paths.length > 0) {
-        pending.set(input.callID, paths)
+      if (paths.length === 0) return
+
+      const entries: PendingEntry[] = []
+      for (const p of paths) {
+        if (p === "__apply_patch__") {
+          entries.push({ path: p, prevStatus: null })
+        } else {
+          const prev = await readPrevStatus(p)
+          entries.push({ path: p, prevStatus: prev })
+        }
       }
+      pending.set(input.callID, entries)
     },
 
     "tool.execute.after": async (input, output) => {
@@ -153,24 +306,70 @@ export async function StoryValidatorPlugin(_input: PluginInput): Promise<Hooks> 
       const stored = pending.get(input.callID)
       pending.delete(input.callID)
 
-      let storyPaths: string[] = []
+      let entries: PendingEntry[] = []
 
-      if (stored && stored.length > 0 && stored[0] !== "__apply_patch__") {
-        storyPaths = stored
+      if (stored && stored.length > 0 && stored[0].path !== "__apply_patch__") {
+        entries = stored
       } else if (input.tool === "apply_patch") {
         const files: Array<{ filePath: string; type: string }> = output.metadata?.files ?? []
-        storyPaths = files
-          .filter((f) => f.type !== "delete" && STORY_RE.test(f.filePath))
-          .map((f) => f.filePath)
+        for (const f of files) {
+          if (f.type === "delete") continue
+          if (!STORY_RE.test(f.filePath)) continue
+          // For apply_patch, we did not snapshot prevStatus — best-effort.
+          entries.push({ path: f.filePath, prevStatus: null })
+        }
       }
 
-      if (storyPaths.length === 0) return
+      if (entries.length === 0) return
 
-      for (const filePath of storyPaths) {
-        const diagnostic = await checkStoryFile(filePath)
+      // Field-level validation diagnostics (warnings, non-blocking).
+      for (const entry of entries) {
+        const diagnostic = await checkStoryFile(entry.path)
         if (diagnostic !== null) {
           output.output = (output.output ?? "") + diagnostic
         }
+      }
+
+      // DONE gate: if any story transitioned TO Status: done, run lint +
+      // full flow test. Reject the edit if anything fails.
+      const doneGateFailures: string[] = []
+      for (const entry of entries) {
+        const file = Bun.file(entry.path)
+        if (!(await file.exists().catch(() => false))) continue
+        const content = await file.text()
+        const fields = parseStoryHeader(content)
+        const newStatus = fields["Status"]
+        if (newStatus !== "done") continue
+        if (entry.prevStatus === "done") continue // no transition
+
+        const outputFiles = parseOutputFiles(content)
+        const failures = await runDoneGate(outputFiles)
+        if (failures === null) {
+          // flow binary unavailable — soft skip
+          output.output =
+            (output.output ?? "") +
+            `\n--- Story DONE gate: flow binary unavailable, gate skipped for ${path.basename(entry.path)} ---`
+          continue
+        }
+        if (failures.length > 0) {
+          doneGateFailures.push(
+            `${path.basename(entry.path)}: Status: done rejected — fix the failures below, then retry.\n` +
+              failures.map((f) => `  • ${f}`).join("\n\n"),
+          )
+        } else {
+          output.output =
+            (output.output ?? "") +
+            `\n--- Story DONE gate: lint + flow test passed for ${path.basename(entry.path)} ---`
+        }
+      }
+
+      if (doneGateFailures.length > 0) {
+        throw new Error(
+          `Story Status: done rejected by DONE gate — lint or full \`flow test\` did not pass on disk. ` +
+            `The story file was written, but Status: done is not accepted until every Output file lints clean ` +
+            `AND the full test suite is green. There is no workaround.\n\n` +
+            doneGateFailures.join("\n\n"),
+        )
       }
     },
   }

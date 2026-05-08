@@ -135,7 +135,7 @@ You wake up with the new context as a synthetic user message. Process it
 and continue. There is NO blocking call. There is NO polling.
 
 ✅ Right: finish your tool call, return to the user-text turn, end run.
-❌ Wrong: call team_wait. (Removed in Phase E.3.)
+❌ Wrong: looping in place, polling the inbox, or asking "are you done yet?".
 
 ## Cross-boundary edit protocol
 

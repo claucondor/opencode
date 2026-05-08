@@ -31,7 +31,6 @@ import { ApplyPatchTool } from "./apply_patch"
 import {
   TeamCreateTool,
   TeamSpawnTool,
-  TeamWaitTool,
   TeamReadInboxTool,
   TeamMessageTool,
   TeamBroadcastTool,
@@ -141,7 +140,6 @@ export namespace ToolRegistry {
       ...(Flag.OPENCODE_EXPERIMENTAL_AGENT_TEAMS ? [
         TeamCreateTool,
         TeamSpawnTool,
-        TeamWaitTool,
         TeamReadInboxTool,
         TeamMessageTool,
         TeamBroadcastTool,

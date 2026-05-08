@@ -55,7 +55,7 @@ Real users send short prompts ("build me X"). They expect you to decide reasonab
 |---|---|
 | Project structure | Standard Flow layout: `cadence/contracts/`, `cadence/transactions/`, `cadence/scripts/`, `cadence/tests/` |
 | Network | If the user says "emulator" or "local" → use emulator everywhere (never testnet/mainnet). If the user says "testnet" → testnet. Default when nothing is said → emulator. |
-| Test framework | CDC native (`flow test`). Switch to Go/overflow only if the contract requires FlowToken transfers, FlowTransactionScheduler, RandomConsumer, or any system contract. |
+| Test framework | CDC native (`flow test`). Switch to Go/overflow only if the contract requires FlowTransactionScheduler, RandomConsumer, or another system contract not exposed to the CDC test framework. |
 | Entitlements | One entitlement per privileged capability, declared at contract level (e.g. `WithdrawRecipient`, `WithdrawTreasury`, `Mint`). Never reuse a single generic `Admin` entitlement. |
 | Storage paths | `/storage/<contractName><role>` and `/public/<contractName>Public` — unique per resource type. |
 | Treasury / admin owner | Same address as the contract deployer, controlled via entitlement. Only ask if the user said "different account for X" explicitly. |
@@ -121,19 +121,12 @@ is bounded.** Explorer spawns are capped at 4 (see Step 0.8 below).
 
 ## Step 0.7 — Anticipate test environment constraints
 
-Before drafting the plan, ask yourself: will the tests need to use system contracts (FlowToken, FlowTransactionScheduler, RandomConsumer) directly?
+If the contract uses FlowToken or any system contract, do NOT prescribe a test-environment approach in PLAN.md. Instead:
+- Note the constraint in `## Decided` (e.g. "tests will exercise FlowToken transfers — funding/fixture pattern owned by test-architect")
+- Let the test-architect resolve the funding/fixture pattern at execution time, using `brain_search` and its own validated rules
+- If you genuinely cannot proceed without a decision (rare), spawn the test-architect explorer for a design memo before finalizing PLAN.md
 
-Cadence's test framework cannot mint or transfer FlowToken in tests. If the contract handles FlowToken specifically, tests will need either:
-
-A) **A test-only fungible token** — add a `cadence/contracts/TestToken.cdc` file in workspace setup, owned by flow-workspace-setup. Tests use TestToken in place of FlowToken. Document this in `## Decided`.
-
-B) **Generic contract** — write the contract to accept any FungibleToken (not FlowToken-specific). Document this design choice in `## Decided`.
-
-C) **Use Test framework built-ins** — if the contract logic does not actually move FlowToken (e.g., only reads balances), use Test.createAccount and direct mocking.
-
-Choose ONE and put it in `## Decided`. If unsure, this is a question to ask the user (counts toward your 2-question limit).
-
-Never let an agent invent a TestToken mid-execution. The test environment must be planned upfront.
+Do NOT prescribe `TestToken` contracts, mock tokens, or test-only forks of production transactions. The test-architect's prompt holds the authoritative pattern for FT and system-contract testing (e.g. minting FlowToken via `Test.serviceAccount()`'s `FlowToken.Minter`). Re-encoding it here invites drift between the two prompts.
 
 ## Step 0.8 — Consult specialists before writing PLAN.md (max 4)
 
@@ -379,7 +372,7 @@ If any gate fails, the task remains `[ ]` and the orchestrator must escalate (fo
 | `flow-workspace-setup` | — | `[ -f flow.json ] && [ -f .opencode/TEAM_WORKSPACE.md ] && [ -d cadence/contracts ]` |
 | `flow-cadence-writer` | production contract, tests don't exist yet | `flow cadence lint <path>` |
 | `flow-cadence-writer` | production contract, after T06 tests written | `flow test` |
-| `flow-cadence-writer` | fixture contract (TestToken etc) | `flow cadence lint <path>` |
+| `flow-cadence-writer` | fixture contract consumed by other tests | `flow cadence lint <path>` |
 | `flow-cadence-writer` | transactions, no tests yet | `flow cadence lint <each-file>` |
 | `flow-cadence-writer` | transactions, after tests | `flow test` |
 | `flow-cadence-writer` | scripts | `flow cadence lint <each-file>` |
@@ -392,7 +385,7 @@ If any gate fails, the task remains `[ ]` and the orchestrator must escalate (fo
 
 - `flow test` is preferred when test files exercise the artifact. For
   contracts written BEFORE their test suite exists, OR for fixture
-  contracts (TestToken etc) consumed by other contracts' tests, use
+  contracts consumed by other contracts' tests, use
   `flow cadence lint <path>` for a compile-only check. Switch back to
   `flow test` once the test suite is in place.
 - The lint check produces false positives only with non-standard string

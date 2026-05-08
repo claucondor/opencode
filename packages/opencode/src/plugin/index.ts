@@ -14,6 +14,7 @@ import { CopilotAuthPlugin } from "./copilot"
 import { gitlabAuthPlugin as GitlabAuthPlugin } from "@gitlab/opencode-gitlab-auth"
 import { CadenceLintPlugin } from "./cadence-lint"
 import { StoryValidatorPlugin } from "./story-validator"
+import { TestsMustPassPlugin } from "./tests-must-pass"
 
 export namespace Plugin {
   const log = Log.create({ service: "plugin" })
@@ -26,6 +27,7 @@ export namespace Plugin {
     CopilotAuthPlugin,
     GitlabAuthPlugin,
     CadenceLintPlugin,
+    TestsMustPassPlugin,
     StoryValidatorPlugin,
   ]
 

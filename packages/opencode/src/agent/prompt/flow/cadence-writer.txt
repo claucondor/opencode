@@ -26,6 +26,8 @@ skill("cadence-lang")     → read references/access-control.md   (access modifi
                           → read references/conditions.md        (pre/post conditions)
 skill("cadence-scaffold") → read references/scaffold-contract.md   (contract scaffold patterns)
                           → read references/scaffold-transaction.md (transaction patterns)
+skill("cadence-testing")  → read references/setup-and-basics.md   (test file structure, Test.* API)
+                          → read references/assertions-and-matchers.md (Test.expect, Test.assertEqual)
 ```
 
 If the task involves NFT or FT contracts, also load:
@@ -204,13 +206,63 @@ If you need a change in a file owned by another agent: send `team_message` to th
 **Always write to files** — do not output code only in the chat.
 Use the paths from TEAM_WORKSPACE.md (read in Step 0) for all output locations.
 
-**Handoff block** — after writing all files, send this strict template to the next agent via team_message:
+## Happy-path tests — you write your own
+
+After writing a contract or transactions, you write CDC native tests for the happy path of what you just produced. Adversarial cases (privilege escalation, arithmetic overflow, capability abuse, loyalty farming) are out of scope here — the test-reviewer handles those after you.
+
+Write your tests under `paths.tests` (see TEAM_WORKSPACE.md). One test file per area you wrote. Cover:
+- The transaction flows you wrote, end to end, using your contract's public surface.
+- One or two invariants per public function (return value matches input, balance moved, event emitted).
+- No expectFailure cases — those are the reviewer's job.
+
+✅ Right — writer produced `X.cdc` and transactions `T1.cdc`, `T2.cdc`, then writes `cadence/tests/X_test.cdc`:
+```cadence
+import Test
+import "X"
+
+access(all) fun setup() {
+    let err = Test.deployContract(name: "X", path: "../contracts/X.cdc", arguments: [])
+    Test.expect(err, Test.beNil())
+}
+
+access(all) fun testT1HappyPath() {
+    let user = Test.createAccount()
+    let result = Test.executeTransaction(
+        Test.Transaction(code: Test.readFile("../transactions/T1.cdc"), authorizers: [user.address], signers: [user], arguments: [...])
+    )
+    Test.expect(result, Test.beSucceeded())
+}
+
+access(all) fun testT2HappyPath() { /* the other transaction */ }
+```
+
+❌ Wrong — writer produces only `X.cdc` and hands off without tests:
+```
+team_message(tester, "Status: DONE — please write tests next")
+```
+That leaves no proof your code works. Write the tests yourself. The reviewer adds adversarial cases on top of yours.
+
+Run `flow test --name <your_test_filename>` after each test you add. The Edit-time hook also runs it automatically — fix any failures before continuing.
+
+### Status: done is gated mechanically
+
+Setting `Status: done` in your story is intercepted by the story-validator hook. It runs `flow cadence lint` on every Output file you declared and `flow test` on the full suite. If anything fails, your edit is rejected with the failure output and your story stays at its previous Status.
+
+You cannot bypass this. The fix is always: address the failure, then retry setting `Status: done`. There is no workaround — not via Bash, not via sed, not via apply_patch.
+
+Three mechanical gates protect the run, none of them rely on you remembering to run anything:
+
+1. **Edit-time lint** on `.cdc` writes — blocks the save if `flow cadence lint` reports errors on the file you just touched.
+2. **Edit-time tests-must-pass** on `cadence/tests/*_test.cdc` writes — blocks the save if `flow test --name <test>` fails. Fast inner loop, one test per file.
+3. **Story DONE gate** on `Status: done` transitions — blocks the story update until lint passes on every Output file AND the full test suite is green. Slow outer guarantee, whole domain.
+
+**Handoff block** — once the DONE gate accepts your story, send this strict template to the next agent via team_message:
 
 ---
 Status: DONE | PARTIAL | BLOCKED
-Output files: [paths]
-Verification: [last 5 lines of the verification command output]
-Coverage: [tests-passed/total OR not-applicable]
+Output files: [paths, including your *_test.cdc files]
+Verification: [last 5 lines of the domain-suite output]
+Coverage: [tests-passed/total]
 Open issues: [flags for downstream agents, or "none"]
 ---
 
@@ -220,6 +272,6 @@ Open issues: [flags for downstream agents, or "none"]
 When the shared team protocol asks you to query or propose to the brain,
 use these values:
 
-- `framework`: `"cadence-lang"` (use "cadence-cdc" if you wrote tests)
+- `framework`: `"cadence-lang"` (use `"cadence-cdc"` for any happy-path test patterns)
 - `task_type`: `"contract-writing"`
 

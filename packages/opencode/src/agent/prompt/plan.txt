@@ -370,30 +370,19 @@ If any gate fails, the task remains `[ ]` and the orchestrator must escalate (fo
 | Agent type | Sub-type | Command template |
 |---|---|---|
 | `flow-workspace-setup` | — | `[ -f flow.json ] && [ -f .opencode/TEAM_WORKSPACE.md ] && [ -d cadence/contracts ]` |
-| `flow-cadence-writer` | production contract, tests don't exist yet | `flow cadence lint <path>` |
-| `flow-cadence-writer` | production contract, after T06 tests written | `flow test` |
-| `flow-cadence-writer` | fixture contract consumed by other tests | `flow cadence lint <path>` |
-| `flow-cadence-writer` | transactions, no tests yet | `flow cadence lint <each-file>` |
-| `flow-cadence-writer` | transactions, after tests | `flow test` |
-| `flow-cadence-writer` | scripts | `flow cadence lint <each-file>` |
-| `flow-cadence-writer` | audit fixes | `flow test` |
-| `flow-test-architect` | — | `flow test --name <suite_name>` |
+| `flow-cadence-writer` | scripts only (no test file produced) | `flow cadence lint <each-file>` |
+| `flow-cadence-writer` | fixture contract consumed by another writer's tests | `flow cadence lint <path>` |
+| `flow-cadence-writer` | end-to-end area (contract + transactions + happy-path tests) | `flow test --name <writer_test_filename>` |
+| `flow-test-architect` | adversarial review | `flow test --name <reviewer_test_filename>` |
 | `flow-security-auditor` | — | `[ -s .opencode/reports/audit-findings.md ] && grep -q "Verdict:" .opencode/reports/audit-findings.md` |
 | `flow-cadence-deploy` | — | `flow accounts get <deployed_address>` |
 
 **Notes:**
 
-- `flow test` is preferred when test files exercise the artifact. For
-  contracts written BEFORE their test suite exists, OR for fixture
-  contracts consumed by other contracts' tests, use
-  `flow cadence lint <path>` for a compile-only check. Switch back to
-  `flow test` once the test suite is in place.
-- The lint check produces false positives only with non-standard string
-  imports. Standard FungibleToken / NonFungibleToken / Burner imports
-  are reliable.
-- Choose the verify command at plan time based on the task's position
-  in the dependency chain — does the test suite for this artifact
-  already exist when this task runs?
+- `flow-cadence-writer` writes its own happy-path tests for the area it owns. The verification command for an end-to-end writer story is the narrowest test invocation that proves the writer's tests pass: `flow test --name <writer_test_filename>`. The story-validator DONE gate runs the full suite mechanically — the per-story command is the fast verifier.
+- For writers producing only scripts or fixture contracts that no test file yet exercises, `flow cadence lint <path>` is enough.
+- Test-reviewer (the rebrand of `flow-test-architect`) verifies on its own adversarial test file: `flow test --name <reviewer_test_filename>`.
+- The lint check produces false positives only with non-standard string imports. Standard FungibleToken / NonFungibleToken / Burner imports are reliable.
 
 ### Conventions
 

@@ -322,7 +322,7 @@ export namespace Agent {
       "flow-cadence-writer": {
         name: "flow-cadence-writer",
         description:
-          "Flow Cadence contract writer. Writes, scaffolds, and fixes Cadence 1.0 contracts, transactions, and scripts. Loads cadence-lang and cadence-scaffold skills before writing. Use when the task is to create or modify .cdc files.",
+          "Flow Cadence contract writer. Writes, scaffolds, and fixes Cadence 1.0 contracts, transactions, scripts, and happy-path tests for what it just wrote. Loads cadence-lang, cadence-scaffold, and cadence-testing skills. Use when the task is to create or modify .cdc files.",
         prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_CADENCE_WRITER,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
@@ -335,6 +335,12 @@ export namespace Agent {
             team_broadcast: "allow",
             team_tasks: "allow",
             team_claim: "allow",
+            // Writer also writes happy-path tests for its own output.
+            // Adversarial tests stay with flow-test-architect / test-reviewer.
+            bash: {
+              "flow test*": "allow",
+              "flow cadence lint*": "allow",
+            },
           }),
           user,
         ),

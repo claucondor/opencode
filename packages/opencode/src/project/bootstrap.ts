@@ -53,5 +53,10 @@ export async function InstanceBootstrap() {
           // auto-cleanup disabled: lead is responsible for team_cleanup
         })
     })
+    // Story-file watcher — wakes idle_waiting members whose subscribed story
+    // flips to Status: done. See team/story-watcher.ts.
+    import("../team/story-watcher").then(({ StoryWatcher }) => {
+      StoryWatcher.init()
+    })
   }
 }

@@ -4,6 +4,7 @@ import { BusEvent } from "../bus/bus-event"
 export const MemberStatus = z.enum([
   "ready",
   "busy",
+  "idle_waiting",
   "shutdown_requested",
   "shutdown_proposed",
   "shutdown",
@@ -13,6 +14,20 @@ export const MemberStatus = z.enum([
   "shutdown_drained",
 ])
 export type MemberStatus = z.infer<typeof MemberStatus>
+
+/**
+ * What an `idle_waiting` member is subscribed to wake on.
+ *
+ * - `story_status_done` — the story file at `storyPath` flips its `Status:` field to `done`.
+ * - `peer_message`     — a team message arrives. Optional `from` narrows to a specific sender.
+ * - `any_event`        — wake on any team message (the lead's default subscription).
+ */
+export const WakeSubscription = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("story_status_done"), storyPath: z.string() }),
+  z.object({ kind: z.literal("peer_message"), from: z.string().optional() }),
+  z.object({ kind: z.literal("any_event") }),
+])
+export type WakeSubscription = z.infer<typeof WakeSubscription>
 
 export const ExecutionStatus = z.enum([
   "idle",
@@ -62,6 +77,15 @@ export const TeamMemberSchema = z.object({
    * Reset to false after a successful task completion (transition to ready).
    */
   appealUsed: z.boolean().optional(),
+  /**
+   * Wake subscriptions — events that should resume this member's prompt loop
+   * when status is `idle_waiting`. Set at spawn time; consulted by the team
+   * messaging layer and the story-file watcher.
+   *
+   * Default (when omitted) is treated as `[{ kind: "any_event" }]` to preserve
+   * the pre-Phase-E "wake on any inbound message" behaviour.
+   */
+  wake_subscriptions: z.array(WakeSubscription).optional(),
 })
 export type TeamMember = z.infer<typeof TeamMemberSchema>
 

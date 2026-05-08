@@ -2,7 +2,7 @@ import z from "zod"
 import path from "path"
 import fs from "fs/promises"
 import { Tool } from "./tool"
-import { Team, TeamTasks, WRITE_TOOLS, auditMemberFiles, type TeamTask } from "../team"
+import { Team, TeamTasks, WRITE_TOOLS, auditMemberFiles, type TeamTask, type WakeSubscription } from "../team"
 import { TeamMessaging } from "../team/messaging"
 import { Inbox } from "../team/inbox"
 import { Session } from "../session"
@@ -10,7 +10,7 @@ import { Agent } from "../agent/agent"
 import { Provider } from "../provider/provider"
 import { Instance } from "../project/instance"
 import { Bus } from "../bus"
-import { TeamEvent } from "../team/events"
+import { TeamEvent, WakeSubscription as WakeSubscriptionSchema } from "../team/events"
 import { Global } from "../global"
 
 // ---------------------------------------------------------------------------
@@ -323,6 +323,18 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
           "The teammate should research, then send their plan to the lead via team_message. " +
           "The lead can then use team_approve_plan to grant write access.",
       ),
+    subscribe_to: z
+      .array(WakeSubscriptionSchema)
+      .optional()
+      .describe(
+        "Wake events the teammate should resume on while idle (Phase E event-driven idle). " +
+          "Each entry is one of: " +
+          "{ kind: 'story_status_done', storyPath: <relative .opencode/plans/stories/T*.md path> } — " +
+          "wake when that story flips Status: done. " +
+          "{ kind: 'peer_message', from?: <name> } — wake on any inbound message (or only from a specific peer). " +
+          "{ kind: 'any_event' } — wake on any team message (default). " +
+          "If omitted, the teammate defaults to a single { kind: 'any_event' } subscription.",
+      ),
   }),
   async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
     // Reserve "lead" — it's used as a routing keyword in messaging
@@ -410,6 +422,7 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
       prompt: params.prompt,
       claimTask: params.claim_task,
       planApproval: !!params.require_plan_approval,
+      subscribeTo: params.subscribe_to as WakeSubscription[] | undefined,
     })
 
     // Gate 7 — keyword sniff (advisory only, never blocks spawn)
@@ -1248,6 +1261,7 @@ export const TeamStatusTool = Tool.define("team_status", {
         status: m.status,
         execution_status: m.execution_status ?? "idle",
         currentActivity: enriched,
+        wake_subscriptions: m.wake_subscriptions ?? [{ kind: "any_event" as const }],
       }
     })
 
@@ -1260,15 +1274,26 @@ export const TeamStatusTool = Tool.define("team_status", {
       return `${sign}${m}m${s % 60}s`
     }
 
+    const fmtSubs = (subs: WakeSubscription[]): string => {
+      if (subs.length === 0) return "(none)"
+      const parts = subs.map((s) => {
+        if (s.kind === "story_status_done") return `story_done:${s.storyPath}`
+        if (s.kind === "peer_message") return s.from ? `peer:${s.from}` : "peer:*"
+        return "any_event"
+      })
+      return parts.join(", ")
+    }
+
     const lines = members.map((m) => {
+      const subsTag = m.status === "idle_waiting" ? ` [waking on: ${fmtSubs(m.wake_subscriptions)}]` : ""
       if (!m.currentActivity) {
-        return `${m.name} (${m.status})`
+        return `${m.name} (${m.status})${subsTag}`
       }
       const overdueTag = m.currentActivity.is_overdue ? " [OVERDUE]" : ""
       return (
         `${m.name} (${m.status}) — ${m.currentActivity.text}` +
         ` — elapsed ${fmtDuration(m.currentActivity.elapsed_seconds)},` +
-        ` ETA ${fmtDuration(m.currentActivity.eta_seconds)}${overdueTag}`
+        ` ETA ${fmtDuration(m.currentActivity.eta_seconds)}${overdueTag}${subsTag}`
       )
     })
 
@@ -1587,9 +1612,12 @@ export const TeamCheckTool = Tool.define("team_check", {
 
     // --- Gate 8 — Currently field staleness ---
     // Only flagged when status is in_progress and Updated timestamp is stale.
+    // Skipped entirely when the member is idle_waiting — staleness is expected
+    // and IS NOT a stuck signal under the Phase E event-driven idle model.
+    const isIdleWaiting = member.status === "idle_waiting"
     const STALE_THRESHOLD_SECONDS = 300
     let storyStaleness: { age_seconds: number; threshold_seconds: number } | undefined
-    if (storyStatus?.toLowerCase() === "in_progress" && storyUpdated) {
+    if (!isIdleWaiting && storyStatus?.toLowerCase() === "in_progress" && storyUpdated) {
       try {
         const updatedMs = new Date(storyUpdated).getTime()
         if (Number.isFinite(updatedMs) && updatedMs > 0) {
@@ -1651,6 +1679,14 @@ export const TeamCheckTool = Tool.define("team_check", {
           ]
         : []
 
+    const idleWaitingNote = isIdleWaiting
+      ? [
+          "",
+          "Member is idle_waiting — this is the expected zero-compute state under Phase E.",
+          "Stale activity is NOT a stuck signal here; the member resumes when its wake subscriptions fire.",
+        ]
+      : []
+
     const output = [
       `Teammate: ${params.name} (${member.agent}) — team status: ${member.status}`,
       activityLine,
@@ -1661,11 +1697,13 @@ export const TeamCheckTool = Tool.define("team_check", {
       "Story file state:",
       ...storyLines,
       ...driftLines,
+      ...idleWaitingNote,
     ].join("\n")
 
     const metadata: Record<string, unknown> = {
       name: params.name,
       status: member.status,
+      is_idle_waiting: isIdleWaiting,
       last_activity_ms_ago: lastActivityMsAgo,
       recent_tool_calls: recentToolCalls,
       story_status: storyStatus,

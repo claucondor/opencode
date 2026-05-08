@@ -18,6 +18,7 @@ import {
   type TeamTask,
   type MemberStatus,
   type ExecutionStatus as ExecutionStatusType,
+  type WakeSubscription,
 } from "./events"
 
 export {
@@ -29,10 +30,18 @@ export {
   type TeamMember,
   type TeamMemberCurrentActivity,
   type TeamTask,
+  type WakeSubscription,
 } from "./events"
 
 /** Member statuses that auto-clear an active heartbeat — work is no longer in flight. */
-const ACTIVITY_CLEARING_STATUSES = new Set<MemberStatus>(["ready", "shutdown", "error", "shutdown_forced", "shutdown_proposed"])
+const ACTIVITY_CLEARING_STATUSES = new Set<MemberStatus>([
+  "ready",
+  "idle_waiting",
+  "shutdown",
+  "error",
+  "shutdown_forced",
+  "shutdown_proposed",
+])
 
 /** Write tools that are denied during plan-approval or delegate mode */
 export const WRITE_TOOLS = ["bash", "write", "edit", "multiedit", "apply_patch"] as const
@@ -216,8 +225,9 @@ const TERMINAL_EXECUTION_STATES = new Set<ExecutionStatusType>([
 const CREATE_LOCK_KEY = () => `team:create:${Instance.project.id}`
 
 const MEMBER_TRANSITIONS: Record<MemberStatus, MemberStatus[]> = {
-  ready: ["busy", "shutdown_requested", "shutdown_proposed", "shutdown", "error", "draining"],
-  busy: ["ready", "shutdown_requested", "shutdown_proposed", "error", "draining"],
+  ready: ["busy", "idle_waiting", "shutdown_requested", "shutdown_proposed", "shutdown", "error", "draining"],
+  busy: ["ready", "idle_waiting", "shutdown_requested", "shutdown_proposed", "error", "draining"],
+  idle_waiting: ["busy", "ready", "shutdown_requested", "shutdown_proposed", "error", "draining"],
   shutdown_requested: ["shutdown", "error", "draining", "shutdown_proposed"],
   shutdown_proposed: ["busy", "draining", "shutdown_forced"],
   shutdown: [],
@@ -677,6 +687,12 @@ export namespace Team {
     prompt: string
     claimTask?: string
     planApproval: boolean
+    /**
+     * Wake events this member should resume on while in `idle_waiting`.
+     * If omitted, defaults to `[{ kind: "any_event" }]` so existing
+     * pre-Phase-E spawn sites preserve their wake-on-any-message behaviour.
+     */
+    subscribeTo?: WakeSubscription[]
   }): Promise<{ sessionID: string; label: string }> {
     // Stable-name validation for Flow specialist agents — non-flow agent types
     // (general, explore, build, plan, etc.) are not restricted.
@@ -749,6 +765,11 @@ export namespace Team {
       permission: rules,
     })
 
+    // Default wake subscriptions when not provided — preserves pre-Phase-E
+    // "wake on any inbound team message" semantics.
+    const wakeSubscriptions: WakeSubscription[] =
+      input.subscribeTo && input.subscribeTo.length > 0 ? input.subscribeTo : [{ kind: "any_event" }]
+
     // Register member — if this fails, clean up the orphaned session
     try {
       await addMember(input.teamName, {
@@ -760,6 +781,7 @@ export namespace Team {
         prompt: input.prompt,
         model: label,
         planApproval: input.planApproval ? "pending" : "none",
+        wake_subscriptions: wakeSubscriptions,
       })
     } catch (err) {
       // Orphaned session cleanup

@@ -291,7 +291,14 @@ export namespace TeamMessaging {
    * Auto-wake an idle session after a team message is injected.
    * If the session is idle (no active prompt loop), starts a new loop
    * so the LLM picks up and processes the injected message.
+   *
+   * Exported so the story-file watcher and other event sources can wake
+   * a subscribed member without going through the messaging path.
    */
+  export async function wake(sessionID: string, from: string) {
+    return autoWake(sessionID, from)
+  }
+
   async function autoWake(sessionID: string, from: string) {
     try {
       const status = SessionStatus.get(sessionID)

@@ -509,7 +509,11 @@ export const UpdatePlanTool = Tool.define("update_plan", {
           if (!(await testFile.exists())) continue
           const testContent = await testFile.text()
           const stubs = testContent.match(/Test\.assert\(\s*true\s*\)/g) || []
-          const realTestFns = (testContent.match(/access\(all\)\s+fun\s+test_/g) || []).length
+          // Cadence convention is camelCase (`fun testSetup`); some writers use
+          // snake_case (`fun test_setup`). The Flow test runner discovers both,
+          // so accept both — the strict `test_` prefix would reject valid
+          // camelCase test files even when every test passes.
+          const realTestFns = (testContent.match(/access\(all\)\s+fun\s+test(?:_|[A-Z])/g) || []).length
           if (stubs.length > 0) {
             return {
               title: `Cannot mark ${params.task_id} done — ${stubs.length} test stub(s) detected`,
@@ -533,8 +537,8 @@ export const UpdatePlanTool = Tool.define("update_plan", {
             return {
               title: `Cannot mark ${params.task_id} done — no test functions`,
               output:
-                `${file} contains no functions matching 'access(all) fun test_*'.\n` +
-                `A test file must declare at least one test function. ` +
+                `${file} contains no functions matching 'access(all) fun test_*' or 'access(all) fun test<UpperCase>*'.\n` +
+                `A test file must declare at least one test function (Cadence convention: camelCase like 'testSetup', or snake_case like 'test_setup'). ` +
                 `Mark blocked if the test framework cannot support what's being tested.`,
               metadata: {
                 task_id: params.task_id,

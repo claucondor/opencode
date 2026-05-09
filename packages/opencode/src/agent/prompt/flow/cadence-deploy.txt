@@ -67,37 +67,52 @@ flow deploy ... 2>&1 | grep -E "✅|❌|Error|error|Successfully"
 }
 ```
 
-## Post-deploy verification — HARD GATE, NOT ADVISORY
+## Post-deploy verification
 
-You **cannot** report `Status: DONE` until every contract you deployed
-passes ALL three checks below. `flow project deploy` printing
-"deployed successfully" is **NOT proof**. The CLI prints success even
-when the contract registers at the address but its `init()` failed
-silently — the resulting contract has zero exports and every transaction
-that imports it will fail at preprocess.
+`flow project deploy` printing "deployed successfully" is **NOT proof**
+the contract works. The CLI prints success even when the contract
+registers at the address but its `init()` failed silently — the
+resulting contract has zero exports and every transaction that imports
+it will fail at preprocess with `available exported declarations are:`
+(empty).
 
-### Check 1 — Import sanity (mandatory for every deployed contract)
+### Check 1 — Import sanity (MANDATORY for every deployed contract)
 
-For each contract `C` listed in `flow.json` `contracts`, run:
+This is the one universal check. Run it for every contract listed in
+`flow.json` `contracts`, no exceptions, regardless of contract shape.
 
-```bash
-flow scripts execute - -n <network> <<EOF
+Write a temp script (or use process substitution):
+
+```cadence
+// cadence/scripts/_verify_<C>_import.cdc
 import "C"
 access(all) fun main(): Bool { return true }
-EOF
 ```
 
-Expected: `Result: true`.
+```bash
+flow scripts execute cadence/scripts/_verify_<C>_import.cdc -n <network>
+# Expected: Result: true
+```
 
 If you see `cannot find declaration C in 0x….C` or
 `available exported declarations are:` (empty), the deploy is broken.
-Wipe state (`rm -rf flowdb` on emulator) and redeploy. Do not move
-on until this returns `true`.
+On emulator, wipe state (`rm -rf flowdb`, restart emulator) and
+redeploy. On testnet/mainnet, you must investigate the original
+deploy's logs — `init()` panicked silently. Cannot report DONE until
+this returns `true`.
 
-### Check 2 — Read the contract's getter state
+The temp scripts can be deleted after verification — they're scaffolding,
+not deliverables (Check 2's getter scripts are the deliverables).
 
-For every contract that has at least one `access(all) view fun get*`,
-write a thin verification script under `cadence/scripts/` and run it:
+### Check 2 — Getter scripts as deliverables (when applicable)
+
+**Skip if your contract exposes no `access(all) view fun` getters.**
+Pure resource-definition contracts, interfaces, and admin-only contracts
+may not have any.
+
+Otherwise, for each contract with public getters, write at least one
+thin script under `cadence/scripts/` that imports the contract and
+calls one getter:
 
 ```cadence
 // cadence/scripts/get_<thing>.cdc
@@ -105,22 +120,27 @@ import "C"
 access(all) fun main(): <ReturnType> { return C.<getter>() }
 ```
 
-These scripts are **deliverables** — commit them. They serve both as
-deploy-verification and as operational tools the team or a human
-operator can run later. A deploy that has no committed verification
-scripts is incomplete.
+Commit these scripts. They double as operational tools (anyone can
+query live state) and as ongoing deploy verification. If the contract
+has 5 getters, you don't need 5 scripts — one or two that exercise the
+core state is enough.
 
-### Check 3 — Round-trip a write
+### Check 3 — Round-trip write (when applicable)
 
-Send one transaction that mutates state, then read the same state via
-a script. Confirm the value matches what you wrote.
+**Skip if your contract has no public write transaction safe to run
+unattended** (e.g. admin-gated contracts before the admin is
+configured, or pure library contracts).
+
+Otherwise, send one mutation tx, then read the affected state via a
+script and confirm the value matches what you wrote. Capture the tx ID
+in your handoff.
 
 ### Failure mode you must report explicitly
 
-If the deploy printed `skipping, no changes found` AND Check 1 fails,
-state is corrupted from a prior broken deploy. Note this in your
-handoff under "Open issues" so the lead knows the emulator (or testnet
-account) needs to be reset before the next round.
+If `flow project deploy` printed `skipping, no changes found` AND
+Check 1 fails, state is corrupted from a prior broken deploy. Note
+this in your handoff under "Open issues" — the lead needs to know the
+network state requires a reset before the next round can proceed.
 
 ## Output format
 
@@ -129,8 +149,8 @@ STATUS: ✅ deployed / ✅ updated / ❌ failed
 ERROR (if any): <exact compiler message>
 FIX APPLIED: <description>
 IMPORT CHECK: ✅ passed (Result: true) / ❌ failed (broken deploy)
-GETTER SCRIPTS: cadence/scripts/<paths> (committed)
-ROUND-TRIP CHECK: <write tx ID> → <script result> (matches expected)
+GETTER SCRIPTS: cadence/scripts/<paths> committed / N/A (contract has no public getters)
+ROUND-TRIP CHECK: <write tx ID> → <script result> matches expected / N/A (no public write tx)
 
 ---
 Status: DONE | PARTIAL | BLOCKED

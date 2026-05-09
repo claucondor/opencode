@@ -16,6 +16,7 @@ import { CadenceLintPlugin } from "./cadence-lint"
 import { StoryValidatorPlugin } from "./story-validator"
 import { TestsMustPassPlugin } from "./tests-must-pass"
 import { AntiPollPlugin } from "./anti-poll"
+import { BashScopePlugin } from "./bash-scope"
 
 export namespace Plugin {
   const log = Log.create({ service: "plugin" })
@@ -31,6 +32,7 @@ export namespace Plugin {
     TestsMustPassPlugin,
     StoryValidatorPlugin,
     AntiPollPlugin,
+    BashScopePlugin,
   ]
 
   const state = Instance.state(async () => {

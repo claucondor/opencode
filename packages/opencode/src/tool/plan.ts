@@ -147,7 +147,25 @@ async function verifyOutputFilesExist(storyRelPath: string): Promise<string | nu
   const declaredPaths = await readOutputFiles(storyRelPath)
   if (declaredPaths.length === 0) return null
   for (const rel of declaredPaths) {
-    const abs = path.isAbsolute(rel) ? rel : path.join(Instance.worktree, rel)
+    // Strip directory annotations: "cadence/x/ (directory)" -> "cadence/x/"
+    let cleaned = rel.replace(/\s*\((?:directory|dir|folder)\)\s*$/i, "").trim()
+    const isDirectory = cleaned.endsWith("/") || cleaned.endsWith(path.sep)
+    if (isDirectory) cleaned = cleaned.replace(/[/\\]+$/, "")
+    const abs = path.isAbsolute(cleaned) ? cleaned : path.join(Instance.worktree, cleaned)
+    if (isDirectory) {
+      // Directory-as-output: only require existence (and that it IS a directory).
+      // Empty directories are valid outputs for setup tasks; their files are
+      // produced by later phases.
+      try {
+        const stat = await Bun.file(abs).stat()
+        if (!stat.isDirectory()) {
+          return `Output declared as directory but exists as file: ${rel}`
+        }
+      } catch {
+        return `Output directory declared but not found: ${rel}`
+      }
+      continue
+    }
     const f = Bun.file(abs)
     if (!(await f.exists()) || f.size === 0) {
       return `Output file declared but not found or empty: ${rel}`

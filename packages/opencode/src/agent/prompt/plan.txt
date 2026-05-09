@@ -331,6 +331,22 @@ Checklist granularity: **3-7 items** per story. Each item must be small enough t
 
 `Status: pending` and empty `## Output files` / `## Notes` initially — the assigned agent fills these in as it works.
 
+### Output files — files only, not directories
+
+The `## Output files` section lists ONLY actual files the agent produces. Each entry is a path to a file the verifier can check for non-empty content (`flow.json`, `cadence/contracts/X.cdc`, `.opencode/TEAM_WORKSPACE.md`, etc.).
+
+❌ DO NOT list directories as Output files. They are containers, not artifacts.
+   Wrong:
+   ```
+   ## Output files
+   - cadence/contracts/ (directory)
+   - cadence/transactions/ (directory)
+   ```
+
+✅ For workspace-setup tasks where directories must exist but no files inside them yet (those come in later stories), list ONLY the real files produced (e.g. `flow.json`, `.opencode/TEAM_WORKSPACE.md`). The Verification command can still check directory existence with `[ -d cadence/contracts ]`. The `## Output files` section is for the verifier's non-empty-file check.
+
+If a story produces only directories and no files, write `not-applicable` in `## Output files` and rely on the `## Verification` command to validate directory existence.
+
 ## Verification
 
 Every story MUST include a `## Verification` section with:

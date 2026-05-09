@@ -17,6 +17,7 @@ import { StoryValidatorPlugin } from "./story-validator"
 import { TestsMustPassPlugin } from "./tests-must-pass"
 import { AntiPollPlugin } from "./anti-poll"
 import { BashScopePlugin } from "./bash-scope"
+import { StoryCreationBlockPlugin } from "./story-creation-block"
 
 export namespace Plugin {
   const log = Log.create({ service: "plugin" })
@@ -33,6 +34,7 @@ export namespace Plugin {
     StoryValidatorPlugin,
     AntiPollPlugin,
     BashScopePlugin,
+    StoryCreationBlockPlugin,
   ]
 
   const state = Instance.state(async () => {

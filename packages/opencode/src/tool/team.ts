@@ -131,6 +131,68 @@ async function scanPlanStoryDrift(): Promise<DriftItem[]> {
  * keyword signals. Returns an advisory warning string, or null if no
  * mismatch is detected. Does NOT block spawn — purely advisory.
  */
+/**
+ * Hard-reject when the spawn prompt references a story file that doesn't
+ * exist on disk. The orchestrator has been observed paraphrasing story
+ * filenames (e.g. `T04-happy-path-tests.md` instead of the planner's actual
+ * `T04-tip-tests.md`), causing the spawned writer to either fail to find
+ * its story OR — worse — create a brand-new story file at the paraphrased
+ * path, forking the source of truth across multiple files.
+ *
+ * Returns an error string listing the missing path(s) and any T<NN>-prefixed
+ * stories that *do* exist on disk (so the orchestrator can copy/paste the
+ * real filename), or null if every referenced story exists.
+ */
+const STORY_PATH_IN_PROMPT_RE = /\.opencode\/plans\/stories\/(T\d+[\w.-]*\.md)/g
+
+async function validateStoryPathsInPrompt(prompt: string): Promise<string | null> {
+  const matches = new Set<string>()
+  for (const m of prompt.matchAll(STORY_PATH_IN_PROMPT_RE)) {
+    matches.add(m[1])
+  }
+  if (matches.size === 0) return null
+
+  const storiesDir = path.join(Instance.worktree, ".opencode", "plans", "stories")
+  let existingFiles: string[] = []
+  try {
+    existingFiles = await fs.readdir(storiesDir)
+  } catch {
+    // Stories dir doesn't exist — let it through; planner may be authoring it now.
+    return null
+  }
+  const existingSet = new Set(existingFiles)
+
+  const missing: string[] = []
+  const suggestions: string[] = []
+  for (const filename of matches) {
+    if (existingSet.has(filename)) continue
+    missing.push(filename)
+    // Suggest by Task ID prefix (T01, T02, ...)
+    const taskIdMatch = filename.match(/^(T\d+)/)
+    if (taskIdMatch) {
+      const taskId = taskIdMatch[1]
+      const real = existingFiles.filter((f) => f.startsWith(taskId))
+      for (const r of real) suggestions.push(r)
+    }
+  }
+
+  if (missing.length === 0) return null
+
+  const suggestionList =
+    suggestions.length > 0
+      ? `Existing stories matching the same Task ID(s):\n  ${suggestions.map((s) => `.opencode/plans/stories/${s}`).join("\n  ")}`
+      : `No stories yet exist on disk under .opencode/plans/stories/. ` +
+        `If you are the planner authoring stories, write the file BEFORE spawning the writer.`
+
+  return (
+    `STORY_PATH_NOT_FOUND: spawn prompt references story file(s) that do not exist on disk:\n` +
+    `  ${missing.map((m) => `.opencode/plans/stories/${m}`).join("\n  ")}\n\n` +
+    `${suggestionList}\n\n` +
+    `Re-call team_spawn with the EXACT existing filename in the prompt. Do NOT invent or paraphrase ` +
+    `story filenames — writers will then fail to find their story and may create duplicates.`
+  )
+}
+
 function sniffSpawnMismatch(agentType: string, prompt: string): string | null {
   const isWriter = agentType === "flow-cadence-writer"
   if (!isWriter) return null
@@ -415,6 +477,19 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
       return {
         title: "Error",
         output: model.error,
+        metadata: {},
+      }
+    }
+
+    // Hard-reject if the prompt names a story file that does not exist on disk.
+    // The orchestrator has been observed paraphrasing story filenames; without
+    // this gate, the writer fails to read its story and silently creates a new
+    // (paraphrased) story file at the wrong path.
+    const storyPathError = await validateStoryPathsInPrompt(params.prompt)
+    if (storyPathError) {
+      return {
+        title: "Error",
+        output: storyPathError,
         metadata: {},
       }
     }

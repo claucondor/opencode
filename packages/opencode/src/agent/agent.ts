@@ -206,6 +206,11 @@ export namespace Agent {
             todoread: "deny",
             todowrite: "deny",
             update_plan: "allow",
+            // Orchestrator: deny team_read_inbox to prevent polling loops.
+            // Inbound team messages are auto-injected as user-msgs via autoWake;
+            // no need (and no permission) to read inbox manually. Other agents
+            // keep this tool for legitimate in-loop peek scenarios.
+            team_read_inbox: "deny",
           }),
           user,
         ),

@@ -15,6 +15,7 @@ import { gitlabAuthPlugin as GitlabAuthPlugin } from "@gitlab/opencode-gitlab-au
 import { CadenceLintPlugin } from "./cadence-lint"
 import { StoryValidatorPlugin } from "./story-validator"
 import { TestsMustPassPlugin } from "./tests-must-pass"
+import { AntiPollPlugin } from "./anti-poll"
 
 export namespace Plugin {
   const log = Log.create({ service: "plugin" })
@@ -29,6 +30,7 @@ export namespace Plugin {
     CadenceLintPlugin,
     TestsMustPassPlugin,
     StoryValidatorPlugin,
+    AntiPollPlugin,
   ]
 
   const state = Instance.state(async () => {

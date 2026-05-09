@@ -2,6 +2,7 @@ import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Log } from "../util/log"
 import * as path from "path"
 import { Instance } from "../project/instance"
+import { searchBrainForError } from "./_shared/brain-search"
 
 const log = Log.create({ service: "plugin.story-validator" })
 
@@ -364,12 +365,14 @@ export async function StoryValidatorPlugin(_input: PluginInput): Promise<Hooks> 
       }
 
       if (doneGateFailures.length > 0) {
-        throw new Error(
+        const summary = doneGateFailures.join("\n\n")
+        const baseMessage =
           `Story Status: done rejected by DONE gate — lint or full \`flow test\` did not pass on disk. ` +
-            `The story file was written, but Status: done is not accepted until every Output file lints clean ` +
-            `AND the full test suite is green. There is no workaround.\n\n` +
-            doneGateFailures.join("\n\n"),
-        )
+          `The story file was written, but Status: done is not accepted until every Output file lints clean ` +
+          `AND the full test suite is green. There is no workaround.\n\n` +
+          summary
+        const brainHelp = await searchBrainForError(summary).catch(() => null)
+        throw new Error(brainHelp ? `${baseMessage}\n\n---\n${brainHelp}` : baseMessage)
       }
     },
   }

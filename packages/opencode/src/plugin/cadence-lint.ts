@@ -2,13 +2,12 @@ import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Log } from "../util/log"
 import * as path from "path"
 import { Instance } from "../project/instance"
+import { searchBrainForError } from "./_shared/brain-search"
 
-// TODO(brain): when `flow cadence lint` reports errors, also call brain_search
-// (framework=flow-orchestration) with the error symptoms and inject the brain's
-// top match alongside the lint diagnostic. e.g. "cannot find type
-// NonFungibleToken.INFT" → brain returns "INFT was removed in Cadence 1.0; use
-// &{NonFungibleToken.NFT}". This auto-builds brain coverage for compile-error
-// patterns and gives agents the fix at hand. Implement as a separate change.
+// Brain auto-injection: when `flow cadence lint` reports errors, query the
+// brain with the lint output before throwing. Any matching pattern/anti-pattern
+// is appended to the thrown error so the agent receives the fix at the moment
+// the failure surfaces. Silent fallback when FLOWCODE_AGENT_KEY is unset.
 
 const log = Log.create({ service: "plugin.cadence-lint" })
 
@@ -161,11 +160,12 @@ export async function CadenceLintPlugin(_input: PluginInput): Promise<Hooks> {
         const summary = failures
           .map((f) => f.replace(/^\s*--- Cadence lint diagnostic ---\s*/m, ""))
           .join("\n\n")
-        throw new Error(
+        const baseMessage =
           `Cadence lint reported errors — file was written but is invalid. ` +
-            `Re-Edit the file to fix every reported error before any other tool call. ` +
-            `Do not report DONE until the next save lints clean.\n\n${summary}`,
-        )
+          `Re-Edit the file to fix every reported error before any other tool call. ` +
+          `Do not report DONE until the next save lints clean.\n\n${summary}`
+        const brainHelp = await searchBrainForError(summary).catch(() => null)
+        throw new Error(brainHelp ? `${baseMessage}\n\n---\n${brainHelp}` : baseMessage)
       }
     },
   }

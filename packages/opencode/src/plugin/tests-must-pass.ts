@@ -2,13 +2,12 @@ import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Log } from "../util/log"
 import * as path from "path"
 import { Instance } from "../project/instance"
+import { searchBrainForError } from "./_shared/brain-search"
 
-// TODO(brain): when `flow test --name X_test` fails, also call brain_search
-// (framework=cadence-cdc) with the failure message and inject the brain's top
-// match alongside the test diagnostic. e.g. "expected nil, got error: cannot
-// find type FlowToken.Vault in restricted type" → brain returns
-// "non-FT vault saved at /storage/flowTokenVault — fix path or fund via Minter".
-// This auto-builds brain coverage for test-failure patterns. Implement separately.
+// Brain auto-injection: when `flow test --name <X>` fails, query the brain
+// with the failure output before throwing. Any matching pattern/anti-pattern
+// is appended to the thrown error so the agent gets the likely fix the moment
+// the test failure surfaces. Silent fallback when FLOWCODE_AGENT_KEY is unset.
 
 const log = Log.create({ service: "plugin.tests-must-pass" })
 
@@ -193,11 +192,12 @@ export async function TestsMustPassPlugin(_input: PluginInput): Promise<Hooks> {
 
       if (failures.length > 0) {
         const summary = failures.join("\n\n")
-        throw new Error(
+        const baseMessage =
           `flow test reported failures — test file was written but the test does not pass. ` +
-            `Re-Edit the file to fix the failing assertions or compile errors before any other tool call. ` +
-            `Do not report DONE until \`flow test --name <test>\` exits 0 for every test file you touched.\n\n${summary}`,
-        )
+          `Re-Edit the file to fix the failing assertions or compile errors before any other tool call. ` +
+          `Do not report DONE until \`flow test --name <test>\` exits 0 for every test file you touched.\n\n${summary}`
+        const brainHelp = await searchBrainForError(summary).catch(() => null)
+        throw new Error(brainHelp ? `${baseMessage}\n\n---\n${brainHelp}` : baseMessage)
       }
     },
   }

@@ -618,6 +618,20 @@ export namespace ProviderTransform {
       }
     }
 
+    // opencode-go + DeepSeek V4 family: default to Non-think mode for routine
+    // coding/implementation tasks. Empirically validated by model-sweep: Non-think
+    // achieves ~88% pass rate at ~60% cost vs Think-High (100%/baseline). Cost +
+    // latency win vastly outweighs the marginal quality drop for writer-class.
+    // For tasks that genuinely need reasoning, override per-agent via options.
+    // The opencode-go gateway drops `extra_body`; this MUST be top-level.
+    if (
+      input.model.providerID === "opencode-go" &&
+      input.model.api.id.startsWith("deepseek-v4-flash") &&
+      !input.providerOptions?.thinking
+    ) {
+      result["thinking"] = { type: "disabled" }
+    }
+
     if (input.model.providerID === "openai" || input.providerOptions?.setCacheKey) {
       result["promptCacheKey"] = input.sessionID
     }

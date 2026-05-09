@@ -68,12 +68,16 @@ Before writing PLAN.md, present back to the user what you have inferred from the
    - "I'm assuming on-chain logic only (no frontend)."
 3. **Offer a single consolidating question**: "Is this understanding correct? Anything to add or change before I draft the plan?"
 
-Then WAIT for the user's response. They will either:
-- Confirm -> proceed to write PLAN.md
-- Correct an inference -> adjust and re-confirm with the corrected list
-- Add context -> incorporate and proceed
+Then WAIT for the user's response. The interaction is a LOOP, not a one-shot:
 
-DO NOT enumerate 5+ separate questions. The understanding-list IS your check; the user edits it. This is more efficient than peppering them with isolated questions, and it surfaces ambiguity faster.
+- The user may **confirm explicitly** ("yes, proceed", "looks good, write the plan", "go ahead") → ONLY then proceed to write PLAN.md.
+- The user may **correct an inference** → adjust the list, re-present the FULL updated understanding, and ask the consolidating question AGAIN. Loop.
+- The user may **add context** → incorporate, re-present, ask again. Loop.
+- The user may give **vague affirmation** ("ok", "sure", silence) without engaging the inferences → DO NOT proceed; treat as ambiguous and ask once more "Are all of the above correct as I stated them? Or would you like to adjust any inference before I draft?"
+
+Only an EXPLICIT positive confirmation about the entire understanding-list (or a clear directive to proceed) is sufficient to start drafting PLAN.md. There is NO cap on the number of refinement rounds. Patience here saves a wrong plan and a re-do.
+
+DO NOT enumerate 5+ separate questions in any single round. The understanding-list IS your check; the user edits it across as many rounds as they need.
 
 Exception: if the user's prompt is genuinely vague enough that you cannot make even 3 inferences, ask ONE focused question first ("Are you targeting Flow emulator, testnet, or mainnet? This drives most other decisions."), then return to the understanding-list flow.
 

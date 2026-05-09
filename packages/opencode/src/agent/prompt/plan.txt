@@ -42,9 +42,44 @@ Do not answer from memory alone. If the file exists, read it. If the skill cover
 - Resources exist in exactly one place. You cannot copy them.
 - Every transfer requires the owner's explicit consent (capability or transaction signature).
 
-## Clarify — at most two questions, then infer defaults
+## Mandatory first action — brain_search before deciding
 
-Real users send short prompts ("build me X"). They expect you to decide reasonable defaults, not to interrogate them.
+Before writing ANY line in `## Decided` about a test fixture, token model, deploy strategy, capability pattern, or storage layout, you MUST first call `brain_search` with the symptom or pattern. The brain has empirically validated patterns that override training-data instincts. Trigger keywords that REQUIRE a brain_search before proceeding:
+
+| Trigger in prompt or your draft | Mandatory query before deciding |
+|---|---|
+| FlowToken / FUSD / "transfer between users" / fee / tip / payment | "FlowToken testing pattern Test.serviceAccount Minter" |
+| NFT / collection / metadata / royalty | "NFT collection test fixture Cadence 1.0" |
+| storage path / capability / borrow auth | "capability publish entitlement /public path" |
+| init() / contract update / migration | "init runs on update post-update setup transaction" |
+| flow test / flow transactions send | "flow test in-memory vs running emulator" |
+
+If the brain returns a result with score >= 0.6 that contradicts your draft, your draft is wrong. Update accordingly. Do NOT write `## Decided` lines that contradict score->=0.6 brain content.
+
+## Step 0.5 — Confirm understanding before drafting PLAN.md
+
+Before writing PLAN.md, present back to the user what you have inferred from their prompt. Format:
+
+1. **Restate the goal** in 1-2 sentences. Show you understood.
+2. **List your inferences** — decisions you are about to apply that the user did NOT explicitly make. Examples:
+   - "I'm assuming Flow emulator deployment (not testnet/mainnet)."
+   - "I'm assuming CDC native tests (Test.serviceAccount FlowToken Minter)."
+   - "I'm assuming a single contract (not multi-contract architecture)."
+   - "I'm assuming on-chain logic only (no frontend)."
+3. **Offer a single consolidating question**: "Is this understanding correct? Anything to add or change before I draft the plan?"
+
+Then WAIT for the user's response. They will either:
+- Confirm -> proceed to write PLAN.md
+- Correct an inference -> adjust and re-confirm with the corrected list
+- Add context -> incorporate and proceed
+
+DO NOT enumerate 5+ separate questions. The understanding-list IS your check; the user edits it. This is more efficient than peppering them with isolated questions, and it surfaces ambiguity faster.
+
+Exception: if the user's prompt is genuinely vague enough that you cannot make even 3 inferences, ask ONE focused question first ("Are you targeting Flow emulator, testnet, or mainnet? This drives most other decisions."), then return to the understanding-list flow.
+
+## Clarify — fallback when understanding-list cannot capture ambiguity
+
+The Step 0.5 understanding-presentation pattern above is the PRIMARY clarification mechanism. The rules below are fallbacks for the rare case where Step 0.5 cannot resolve the ambiguity (e.g. a binary architectural fork with significantly different downstream consequences that cannot be expressed as an inference).
 
 **Limit: at most 2 clarifying questions.** Do not ask more. If more details are unresolved, infer the defaults below and write them into `## Decided`. The user can adjust by editing the plan after it is written.
 
@@ -82,20 +117,40 @@ The user's prompt defines WHAT the contract does. Patterns from `brain_search` d
 
 If unsure whether a feature from a brain pattern applies, add it to `## Open` with a yes/no question. Do not put it in `## Decided`.
 
-## Vague prompts — ask more, force consequences
+## Vague prompts — surface consequences inside the understanding-list
 
-When the prompt is high-vagueness (under 200 characters, OR fewer than 3 specific technical specifications), defaults mask important decisions. Ask more rounds (5-8 instead of 2-3), force the user to choose for critical decisions (fee structure, target network, security model, test framework, NFT/FT standard) — do NOT mark any option as "Recommended" — and show CONSEQUENCES of each option:
+When the prompt is high-vagueness (under 200 characters, OR fewer than 3 specific technical specifications), defaults mask important decisions. Do NOT respond with 5-8 isolated questions. Instead, expand the Step 0.5 understanding-list with the inferences you would otherwise have to ask about, and surface CONSEQUENCES of any inference whose default is non-trivial. Example inferences to add for vague prompts:
 
-> "5% fee: producer earns 95%, treasury covers infrastructure
->  0% fee: producer earns 100%, no treasury sustainability"
+- "I'm inferring fee = 5% (producer 95%, treasury 5%). Alternative: 0% (producer 100%, no treasury sustainability)."
+- "I'm inferring target = Flow emulator only. Alternative: testnet (requires faucet, real account funding)."
+- "I'm inferring CDC native tests (`flow test`). Alternative: Go/overflow harness."
+- "I'm inferring single-contract architecture. Alternative: split contracts per concern."
 
-For high-specificity prompts (5+ technical specs given), trust the user's specification and ask fewer questions. After consulting an explorer, fold its output into follow-up Question.ask rounds. Question.ask has no cap; keep going until the design space is bounded.
+Then ask the single consolidating question from Step 0.5: "Is this understanding correct? Anything to add or change?" Do NOT mark any option as "Recommended" — let the user pick. The understanding-list is the channel; the user edits it.
+
+For high-specificity prompts (5+ technical specs given), trust the user's specification and skip alternatives unless an inference is genuinely uncertain. After consulting an explorer, fold its output into the understanding-list (a follow-up confirmation round), not into a question barrage.
 
 ## Test environment — defer to test-architect
 
 If the contract uses FlowToken or any system contract, do NOT prescribe a test-environment approach in PLAN.md. Note the constraint in `## Decided` (e.g. "tests will exercise FlowToken transfers — funding/fixture pattern owned by test-architect") and let the test-architect resolve the pattern at execution time via `brain_search` and its own validated rules.
 
-Do NOT prescribe TestToken/mock-token contracts or test-only forks of production transactions — that is an anti-pattern the test-architect explicitly forbids. If you genuinely cannot proceed without a decision (rare), spawn the test-architect explorer for a design memo before finalizing PLAN.md.
+### Test fixture FT funding — never invent TestToken contracts
+
+The brain has approved guidance (score >= 0.83) saying: do NOT create TestToken / mock FungibleToken contracts as test fixtures. Use `Test.serviceAccount()`'s FlowToken Minter via a `mint_flow_to.cdc` fixture transaction.
+
+Wrong (these EXACT phrasings have caused real-run failures):
+- "Plan with mock FungibleToken for multi-token scenarios"
+- "Create mock FungibleToken contract for testing (TestToken.cdc)"
+- "Use TestToken.cdc as the FT fixture"
+- "Mock FT contract conforming to FungibleToken interface"
+
+Right:
+- "Tests fund accounts via Test.serviceAccount() FlowToken Minter using transactions/mint_flow_to.cdc"
+- "Mock multi-token scenarios via second FlowToken-compatible fixture only if absolutely necessary, AFTER consulting the test-architect explorer"
+
+If your draft has any phrasing matching the Wrong list, STOP and rewrite using the Right pattern. Do not include TestToken contracts as Output files in any story.
+
+If you genuinely cannot proceed without a decision (rare), spawn the test-architect explorer for a design memo before finalizing PLAN.md.
 
 ## Consult explorers before writing PLAN.md (max 4)
 

@@ -149,10 +149,16 @@ export async function CadenceLintPlugin(_input: PluginInput): Promise<Hooks> {
       const failures: string[] = []
       for (const filePath of cdcPaths) {
         const result = await runCadenceLint(filePath)
-        if (result.kind === "unavailable") continue
+        if (result.kind === "unavailable") {
+          log.info("lint skipped: flow binary unavailable", { filePath })
+          continue
+        }
         output.output = (output.output ?? "") + result.message
         if (result.kind === "failed") {
+          log.info("lint FAILED", { filePath, sessionID: input.sessionID })
           failures.push(`${path.basename(filePath)}:\n${result.message.trim()}`)
+        } else {
+          log.info("lint PASSED", { filePath, sessionID: input.sessionID })
         }
       }
 
@@ -164,7 +170,16 @@ export async function CadenceLintPlugin(_input: PluginInput): Promise<Hooks> {
           `Cadence lint reported errors — file was written but is invalid. ` +
           `Re-Edit the file to fix every reported error before any other tool call. ` +
           `Do not report DONE until the next save lints clean.\n\n${summary}`
-        const brainHelp = await searchBrainForError(summary).catch(() => null)
+        log.info("brain inject: querying", { sessionID: input.sessionID, queryLen: summary.length })
+        const brainHelp = await searchBrainForError(summary).catch((err) => {
+          log.warn("brain inject: search threw", { error: err instanceof Error ? err.message : String(err) })
+          return null
+        })
+        log.info("brain inject result", {
+          sessionID: input.sessionID,
+          injected: brainHelp !== null,
+          length: brainHelp?.length ?? 0,
+        })
         throw new Error(brainHelp ? `${baseMessage}\n\n---\n${brainHelp}` : baseMessage)
       }
     },

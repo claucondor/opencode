@@ -774,11 +774,17 @@ export const TeamApprovePlanTool = Tool.define("team_approve_plan", {
  */
 export const TeamReadInboxTool = Tool.define("team_read_inbox", {
   description:
-    "Check your inbox for unread messages without blocking. Returns immediately — " +
-    "empty if no messages are waiting, or the list of unread messages if any arrived. " +
-    "Use this mid-task to pick up corrections or redirections from the lead before finalizing work. " +
-    "Note: under the event-driven idle model, inbound messages always autoWake your next prompt loop, " +
-    "so this is rarely needed — call it only for an explicit in-loop peek.",
+    "🚨 STOP. Read this before you call this tool. 🚨\n\n" +
+    "Inbound team messages are AUTOMATICALLY delivered as user-messages at the start of your next prompt loop via autoWake. There is nothing to 'read' that you don't already see. If your last action was `team_spawn` or `team_message` and no teammate has replied yet, calling this tool IS POLLING — exactly the anti-pattern that wastes tokens and causes infinite loops.\n\n" +
+    "✅ Legitimate uses (rare):\n" +
+    "  - Mid-long-task peek to ingest a redirection BEFORE you finish writing a file (e.g. lead is telling you to stop)\n" +
+    "  - Recovery after a session restart, to drain queued messages\n\n" +
+    "❌ Anti-uses (these waste tokens and indicate you should END YOUR RUN instead):\n" +
+    "  - 'Let me check if my teammate replied yet' → end your run; autoWake delivers it\n" +
+    "  - 'I just spawned, let me peek the inbox' → end your run; nothing to peek before they message\n" +
+    "  - Calling this in alternation with `team_check` or `team_status` → that IS the polling loop\n\n" +
+    "Before calling: ask yourself 'Has any inbound message arrived in THIS prompt step's context that mentions a teammate name?' If NO → you are about to poll → end your run instead. If YES → maybe legitimate.\n\n" +
+    "Returns: empty if no messages waiting, or list of unread messages.",
   parameters: z.object({}),
   async execute(_params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
     const teamInfo = await Team.findBySession(ctx.sessionID)

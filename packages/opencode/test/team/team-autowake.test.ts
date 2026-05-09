@@ -14,7 +14,7 @@
  *  1. send() succeeds for idle recipients (auto-wake error is swallowed)
  *  2. send() succeeds for busy recipients (no wake attempted)
  *  3. broadcast() delivers to all non-shutdown members regardless of status
- *  4. Message format is correct: "[Team message from {name}]: {text}"
+ *  4. Message format is correct: wrapped in <system-reminder> block with "New message from {name}:" header
  *  5. Bus events (TeamEvent.Message / TeamEvent.Broadcast) are published
  *  6. Shutdown members are skipped during broadcast
  */
@@ -92,11 +92,20 @@ describe("autoWake: send to idle recipient", () => {
         // Verify the synthetic message was injected
         const msgs = await Session.messages({ sessionID: member.id })
         const received = msgs.find((m) =>
-          m.parts.some((p) => p.type === "text" && p.text.includes("[Team message from lead]")),
+          m.parts.some(
+            (p) =>
+              p.type === "text" &&
+              p.text.includes("<system-reminder>") &&
+              p.text.includes("New message from lead:") &&
+              p.text.includes("Please start task A"),
+          ),
         )
         expect(received).toBeDefined()
         const part = received!.parts.find((p) => p.type === "text") as any
-        expect(part.text).toBe("[Team message from lead]: Please start task A")
+        expect(part.text).toContain("<system-reminder>")
+        expect(part.text).toContain("New message from lead:")
+        expect(part.text).toContain("Please start task A")
+        expect(part.text).toContain("</system-reminder>")
 
         await Team.setMemberStatus("wake-idle", "worker", "shutdown")
         await Team.cleanup("wake-idle")
@@ -104,7 +113,7 @@ describe("autoWake: send to idle recipient", () => {
     })
   })
 
-  test("message format is correct: [Team message from {name}]: {text}", async () => {
+  test("message format is correct: system-reminder block with 'New message from {name}:' header", async () => {
     await using tmp = await tmpdir({ git: true })
 
     await Instance.provide({
@@ -132,12 +141,21 @@ describe("autoWake: send to idle recipient", () => {
 
         const msgs = await Session.messages({ sessionID: lead.id })
         const injected = msgs.find((m) =>
-          m.parts.some((p) => p.type === "text" && p.text.startsWith("[Team message from reviewer]:")),
+          m.parts.some(
+            (p) =>
+              p.type === "text" &&
+              p.text.includes("<system-reminder>") &&
+              p.text.includes("New message from reviewer:") &&
+              p.text.includes("Found 3 issues in auth module"),
+          ),
         )
         expect(injected).toBeDefined()
 
         const textPart = injected!.parts.find((p) => p.type === "text") as any
-        expect(textPart.text).toBe("[Team message from reviewer]: Found 3 issues in auth module")
+        expect(textPart.text.startsWith("<system-reminder>")).toBe(true)
+        expect(textPart.text).toContain("New message from reviewer:")
+        expect(textPart.text).toContain("Found 3 issues in auth module")
+        expect(textPart.text).toContain("</system-reminder>")
         expect(textPart.synthetic).toBe(true)
 
         await Team.setMemberStatus("fmt-team", "reviewer", "shutdown")
@@ -186,7 +204,12 @@ describe("autoWake: send to busy recipient", () => {
         // Message was still injected
         const msgs = await Session.messages({ sessionID: member.id })
         const received = msgs.find((m) =>
-          m.parts.some((p) => p.type === "text" && p.text.includes("[Team message from lead]")),
+          m.parts.some(
+            (p) =>
+              p.type === "text" &&
+              p.text.includes("New message from lead:") &&
+              p.text.includes("Update on requirements"),
+          ),
         )
         expect(received).toBeDefined()
 
@@ -626,8 +649,18 @@ describe("autoWake: error resilience", () => {
         ])
 
         const msgs = await Session.messages({ sessionID: member.id })
+        // After coalescing, only the most-recent message from a single sender
+        // remains in its canonical form; earlier ones are rewritten to a
+        // "Superseded message from <sender>" marker. All three messages still
+        // show up as synthetic team-message parts (3 user messages injected),
+        // just with different text bodies.
         const teamMsgs = msgs.filter((m) =>
-          m.parts.some((p) => p.type === "text" && p.text.startsWith("[Team message from lead]:")),
+          m.parts.some(
+            (p) =>
+              p.type === "text" &&
+              p.text.includes("<system-reminder>") &&
+              (p.text.includes("New message from lead:") || p.text.includes("Superseded message from lead")),
+          ),
         )
         expect(teamMsgs).toHaveLength(3)
 

@@ -45,6 +45,8 @@ flow deploy ... 2>&1 | grep -E "✅|❌|Error|error|Successfully"
 | cannot downcast on data as! MyType? | Scheduler received wrong type — pass the concrete struct, not a generic AnyStruct literal |
 | loss of resource inside destroy oldVault | Check vault balance before destroy — may be silent permanent token loss |
 | Mismatched path — StoragePath used where PublicPath required | Two paths built from same identifier — give each a unique suffix |
+| `cannot find declaration X in 0xY.X / available exported declarations are: [empty]` | **DEPLOYMENT IS BROKEN.** Contract is registered at the address but exports nothing — usually a silent init() failure or a partial deploy. Re-run deploy from a fresh state (`rm -rf flowdb` for emulator) and re-verify with import script. Do not report DONE while this error reproduces. |
+| `flow project deploy` says "skipping, no changes found" | Suspicious if you just changed the contract — the CLI compares hashes against an already-registered contract. If the previously-deployed contract is broken, "skipping" hides that. **Always run a post-deploy import script regardless of whether deploy printed "skipping" or "deployed".** |
 
 ## flow.json structure
 
@@ -65,12 +67,60 @@ flow deploy ... 2>&1 | grep -E "✅|❌|Error|error|Successfully"
 }
 ```
 
-## Post-deploy verification checklist
+## Post-deploy verification — HARD GATE, NOT ADVISORY
 
-1. Run a read script against the deployed contract — confirm initialized state.
-2. Send a simple write transaction — confirm it seals with ✅.
-3. Query the written state — confirm round-trip is correct.
-4. Check all access(all) public paths are accessible from scripts.
+You **cannot** report `Status: DONE` until every contract you deployed
+passes ALL three checks below. `flow project deploy` printing
+"deployed successfully" is **NOT proof**. The CLI prints success even
+when the contract registers at the address but its `init()` failed
+silently — the resulting contract has zero exports and every transaction
+that imports it will fail at preprocess.
+
+### Check 1 — Import sanity (mandatory for every deployed contract)
+
+For each contract `C` listed in `flow.json` `contracts`, run:
+
+```bash
+flow scripts execute - -n <network> <<EOF
+import "C"
+access(all) fun main(): Bool { return true }
+EOF
+```
+
+Expected: `Result: true`.
+
+If you see `cannot find declaration C in 0x….C` or
+`available exported declarations are:` (empty), the deploy is broken.
+Wipe state (`rm -rf flowdb` on emulator) and redeploy. Do not move
+on until this returns `true`.
+
+### Check 2 — Read the contract's getter state
+
+For every contract that has at least one `access(all) view fun get*`,
+write a thin verification script under `cadence/scripts/` and run it:
+
+```cadence
+// cadence/scripts/get_<thing>.cdc
+import "C"
+access(all) fun main(): <ReturnType> { return C.<getter>() }
+```
+
+These scripts are **deliverables** — commit them. They serve both as
+deploy-verification and as operational tools the team or a human
+operator can run later. A deploy that has no committed verification
+scripts is incomplete.
+
+### Check 3 — Round-trip a write
+
+Send one transaction that mutates state, then read the same state via
+a script. Confirm the value matches what you wrote.
+
+### Failure mode you must report explicitly
+
+If the deploy printed `skipping, no changes found` AND Check 1 fails,
+state is corrupted from a prior broken deploy. Note this in your
+handoff under "Open issues" so the lead knows the emulator (or testnet
+account) needs to be reset before the next round.
 
 ## Output format
 
@@ -78,7 +128,9 @@ CONTRACT: <name> v<version>
 STATUS: ✅ deployed / ✅ updated / ❌ failed
 ERROR (if any): <exact compiler message>
 FIX APPLIED: <description>
-POST-DEPLOY CHECK: <script result>
+IMPORT CHECK: ✅ passed (Result: true) / ❌ failed (broken deploy)
+GETTER SCRIPTS: cadence/scripts/<paths> (committed)
+ROUND-TRIP CHECK: <write tx ID> → <script result> (matches expected)
 
 ---
 Status: DONE | PARTIAL | BLOCKED

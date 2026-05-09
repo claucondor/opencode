@@ -20,6 +20,7 @@ import { Instance } from "../src/project/instance"
 import { Team } from "../src/team"
 import { TeamMessaging } from "../src/team/messaging"
 import { StoryWatcher } from "../src/team/story-watcher"
+import { TeamScheduler } from "../src/team/scheduler"
 import { Session } from "../src/session"
 import { Identifier } from "../src/id/id"
 import { Bus } from "../src/bus"
@@ -542,6 +543,143 @@ describe("messaging.wake: export surface", () => {
         // Should not throw — autoWake catches all errors internally
         await TeamMessaging.wake("ses_does_not_exist", "tester")
         expect(true).toBe(true)
+      },
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 9. story-watcher: condition wake (Phase E.4)
+//
+// Members can subscribe with `{ kind: "story_status_change", storyPath, targetStatus }`
+// to wake on a custom Status value, not just "done". Verify the watcher fires
+// only when Status flips to the configured target.
+// ---------------------------------------------------------------------------
+
+describe("story-watcher: story_status_change wake", () => {
+  test("fires autoWake when Status transitions to a custom target value (in_progress)", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const lead = await Session.create({})
+        const member = await Session.create({ parentID: lead.id })
+        await seedUserMessage(lead.id)
+        await seedUserMessage(member.id)
+
+        await Team.create({ name: "watch-change", leadSessionID: lead.id })
+        await Team.addMember("watch-change", {
+          name: "watcher",
+          sessionID: member.id,
+          agent: "general",
+          status: "busy",
+          wake_subscriptions: [
+            {
+              kind: "story_status_change",
+              storyPath: ".opencode/plans/stories/T04-area.md",
+              targetStatus: "in_progress",
+            },
+          ],
+        })
+
+        const storyDir = path.join(tmp.path, ".opencode", "plans", "stories")
+        await fs.mkdir(storyDir, { recursive: true })
+        const storyAbs = path.join(storyDir, "T04-area.md")
+
+        StoryWatcher.reset()
+        StoryWatcher.init()
+
+        let wakeCalls = 0
+        const origWake = TeamMessaging.wake
+        ;(TeamMessaging as any).wake = async (sessionID: string, from: string) => {
+          wakeCalls++
+          return origWake(sessionID, from)
+        }
+
+        try {
+          // 1. Start at pending — should NOT fire.
+          await fs.writeFile(storyAbs, "**Status:** pending\n**Currently:** init\n")
+          await Bus.publish(File.Event.Edited, { file: storyAbs })
+          await new Promise((r) => setTimeout(r, 700))
+          expect(wakeCalls).toBe(0)
+
+          // 2. Flip to done — does NOT match targetStatus "in_progress".
+          await fs.writeFile(storyAbs, "**Status:** done\n**Currently:** init\n")
+          await Bus.publish(File.Event.Edited, { file: storyAbs })
+          await new Promise((r) => setTimeout(r, 700))
+          expect(wakeCalls).toBe(0)
+
+          // 3. Flip to in_progress — matches! Should fire exactly once.
+          await fs.writeFile(storyAbs, "**Status:** in_progress\n**Currently:** wip\n")
+          await Bus.publish(File.Event.Edited, { file: storyAbs })
+          await new Promise((r) => setTimeout(r, 700))
+          expect(wakeCalls).toBe(1)
+        } finally {
+          ;(TeamMessaging as any).wake = origWake
+          StoryWatcher.reset()
+          await Team.setMemberStatus("watch-change", "watcher", "shutdown").catch(() => {})
+          await Team.cleanup("watch-change").catch(() => {})
+        }
+      },
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 10. scheduler: scheduled wake fires on elapsed `at` (Phase E.4)
+// ---------------------------------------------------------------------------
+
+describe("scheduler: scheduled wake", () => {
+  test("scheduled subscription with at = now+100ms fires autoWake within 11s", async () => {
+    await using tmp = await tmpdir({ git: true })
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const lead = await Session.create({})
+        const member = await Session.create({ parentID: lead.id })
+        await seedUserMessage(lead.id)
+        await seedUserMessage(member.id)
+
+        await Team.create({ name: "sched", leadSessionID: lead.id })
+        await Team.addMember("sched", {
+          name: "napper",
+          sessionID: member.id,
+          agent: "general",
+          status: "busy",
+          wake_subscriptions: [{ kind: "scheduled", at: Date.now() + 100 }],
+        })
+        // Scheduler only fires for `idle_waiting` members.
+        await Team.transitionMemberStatus("sched", "napper", "idle_waiting")
+
+        let wakeCalls = 0
+        const origWake = TeamMessaging.wake
+        ;(TeamMessaging as any).wake = async (sessionID: string, from: string) => {
+          wakeCalls++
+          return origWake(sessionID, from)
+        }
+
+        try {
+          // Wait past the `at` mark, then run a single tick — that proves
+          // the scheduler logic fires on elapsed `at` without requiring us
+          // to wait the full 10s production interval.
+          await new Promise((r) => setTimeout(r, 200))
+          await TeamScheduler.runOnce()
+          expect(wakeCalls).toBe(1)
+
+          // The fired subscription should have been cleared.
+          const team = await Team.get("sched")
+          const napper = team!.members.find((m) => m.name === "napper")!
+          expect(napper.wake_subscriptions ?? []).toEqual([])
+
+          // A second tick must NOT re-fire (subscription cleared).
+          await TeamScheduler.runOnce()
+          expect(wakeCalls).toBe(1)
+        } finally {
+          ;(TeamMessaging as any).wake = origWake
+          TeamScheduler.reset()
+          await Team.setMemberStatus("sched", "napper", "shutdown").catch(() => {})
+          await Team.cleanup("sched").catch(() => {})
+        }
       },
     })
   })

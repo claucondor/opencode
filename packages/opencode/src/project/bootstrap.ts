@@ -58,5 +58,10 @@ export async function InstanceBootstrap() {
     import("../team/story-watcher").then(({ StoryWatcher }) => {
       StoryWatcher.init()
     })
+    // Wall-clock scheduler — wakes idle_waiting members whose `{ kind: "scheduled" }`
+    // subscription has elapsed. See team/scheduler.ts (Phase E.4).
+    import("../team/scheduler").then(({ TeamScheduler }) => {
+      TeamScheduler.init()
+    })
   }
 }

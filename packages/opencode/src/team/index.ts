@@ -615,6 +615,28 @@ export namespace Team {
   }
 
   /**
+   * Replace a member's `wake_subscriptions` list. Used by Phase E.4 to
+   * clear elapsed `scheduled` subscriptions after the scheduler fires.
+   * No-op when the team or member is not found — same forgiving semantics
+   * as `setMemberPlanApproval`.
+   */
+  export async function setMemberWakeSubscriptions(
+    teamName: string,
+    memberName: string,
+    subs: WakeSubscription[],
+  ): Promise<void> {
+    try {
+      await Storage.update<TeamInfo>(configKey(teamName), (draft) => {
+        const member = draft.members.find((m) => m.name === memberName)
+        if (!member) return
+        member.wake_subscriptions = subs
+      })
+    } catch {
+      // Team not found — ignore
+    }
+  }
+
+  /**
    * Remove a member from a team.
    */
   export async function removeMember(teamName: string, memberName: string): Promise<void> {

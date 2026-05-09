@@ -21,10 +21,13 @@ const DEBOUNCE_MS = 500
  *   1. Debounces per (storyPath, sessionID-set) at 500ms — tools often emit
  *      several `file.edited` events for one logical save.
  *   2. Re-reads the story file and parses its `Status:` field.
- *   3. Compares against the previously-known Status. If — and only if —
- *      the value transitioned to `done`, finds every team member subscribed
- *      to that story via `wake_subscriptions: [{ kind: "story_status_done",
- *      storyPath }]` and asks `TeamMessaging.wake` to resume them.
+ *   3. Compares against the previously-known Status. If the value actually
+ *      changed, finds every team member subscribed to that story via either:
+ *        - `{ kind: "story_status_done", storyPath }` (legacy — fires only on transitions to "done"), or
+ *        - `{ kind: "story_status_change", storyPath, targetStatus? }` —
+ *          fires on any Status change when `targetStatus` is unset, or only
+ *          when Status flips to the specified value when set.
+ *      and asks `TeamMessaging.wake` to resume them.
  *
  * Storms are bounded by the per-path debounce + the "Status field actually
  * changed value" predicate. Edits that touch only the `Currently:` /
@@ -100,9 +103,11 @@ export namespace StoryWatcher {
     const previous = lastStatus.get(filePath)
     lastStatus.set(filePath, status)
 
-    // Only fire on transitions to `done` — and only when the value actually changed.
-    if (status?.toLowerCase() !== "done") return
-    if (previous?.toLowerCase() === "done") return
+    // Only fire when the Status value actually changed (compare lowercased).
+    const newStatus = status?.toLowerCase()
+    const prevStatus = previous?.toLowerCase()
+    if (!newStatus) return
+    if (newStatus === prevStatus) return
 
     const relPath = path.relative(Instance.worktree, filePath)
     const teams = await Team.list()
@@ -110,14 +115,25 @@ export namespace StoryWatcher {
       for (const member of team.members) {
         const subs = member.wake_subscriptions
         if (!subs?.length) continue
-        const matches = subs.some(
-          (s) => s.kind === "story_status_done" && pathsMatch(s.storyPath, relPath, filePath),
-        )
+        const matches = subs.some((s) => {
+          // Legacy form — only fires on transitions to "done".
+          if (s.kind === "story_status_done") {
+            return newStatus === "done" && pathsMatch(s.storyPath, relPath, filePath)
+          }
+          if (s.kind === "story_status_change") {
+            if (!pathsMatch(s.storyPath, relPath, filePath)) return false
+            // No targetStatus → fire on any change.
+            if (!s.targetStatus) return true
+            return newStatus === s.targetStatus.toLowerCase()
+          }
+          return false
+        })
         if (!matches) continue
-        log.info("story Status: done — waking subscribed member", {
+        log.info("story Status changed — waking subscribed member", {
           teamName: team.name,
           memberName: member.name,
           storyPath: relPath,
+          status: newStatus,
         })
         // Best-effort wake; autoWake itself short-circuits if the session is busy or shut down.
         await TeamMessaging.wake(member.sessionID, `story:${path.basename(filePath, ".md")}`)

@@ -18,14 +18,27 @@ export type MemberStatus = z.infer<typeof MemberStatus>
 /**
  * What an `idle_waiting` member is subscribed to wake on.
  *
- * - `story_status_done` — the story file at `storyPath` flips its `Status:` field to `done`.
- * - `peer_message`     — a team message arrives. Optional `from` narrows to a specific sender.
- * - `any_event`        — wake on any team message (the lead's default subscription).
+ * - `story_status_done`   — legacy alias for `story_status_change` with `targetStatus: "done"`.
+ *                           Kept for backward-compat; new code should prefer `story_status_change`.
+ * - `story_status_change` — the story file at `storyPath` flips its `Status:` field. If
+ *                           `targetStatus` is set, only fires when Status transitions to that
+ *                           specific value; if unset, fires on any Status value change.
+ * - `peer_message`        — a team message arrives. Optional `from` narrows to a specific sender.
+ * - `any_event`           — wake on any team message (the lead's default subscription).
+ * - `scheduled`           — wake at unix-ms timestamp `at`. Fires once, then is cleared
+ *                           (an agent that wants periodic wakes must re-subscribe each turn).
+ *                           In-memory only; lost across process restart.
  */
 export const WakeSubscription = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("story_status_done"), storyPath: z.string() }),
+  z.object({
+    kind: z.literal("story_status_change"),
+    storyPath: z.string(),
+    targetStatus: z.string().optional(),
+  }),
   z.object({ kind: z.literal("peer_message"), from: z.string().optional() }),
   z.object({ kind: z.literal("any_event") }),
+  z.object({ kind: z.literal("scheduled"), at: z.number() }),
 ])
 export type WakeSubscription = z.infer<typeof WakeSubscription>
 

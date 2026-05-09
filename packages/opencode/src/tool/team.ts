@@ -332,9 +332,13 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
         "Wake events the teammate should resume on while idle (Phase E event-driven idle). " +
           "Each entry is one of: " +
           "{ kind: 'story_status_done', storyPath: <relative .opencode/plans/stories/T*.md path> } — " +
-          "wake when that story flips Status: done. " +
+          "wake when that story flips Status: done (legacy alias). " +
+          "{ kind: 'story_status_change', storyPath: <relative path>, targetStatus?: <status> } — " +
+          "wake on any Status change (no targetStatus) or only when Status flips to the given value. " +
           "{ kind: 'peer_message', from?: <name> } — wake on any inbound message (or only from a specific peer). " +
           "{ kind: 'any_event' } — wake on any team message (default). " +
+          "{ kind: 'scheduled', at: <unix-ms timestamp> } — wake at a wall-clock time. Fires once " +
+          "and is cleared; in-memory only (lost across process restart). " +
           "If omitted, the teammate defaults to a single { kind: 'any_event' } subscription.",
       ),
   }),
@@ -1094,7 +1098,11 @@ export const TeamStatusTool = Tool.define("team_status", {
       if (subs.length === 0) return "(none)"
       const parts = subs.map((s) => {
         if (s.kind === "story_status_done") return `story_done:${s.storyPath}`
+        if (s.kind === "story_status_change") {
+          return s.targetStatus ? `story_${s.targetStatus}:${s.storyPath}` : `story_any:${s.storyPath}`
+        }
         if (s.kind === "peer_message") return s.from ? `peer:${s.from}` : "peer:*"
+        if (s.kind === "scheduled") return `scheduled:${new Date(s.at).toISOString()}`
         return "any_event"
       })
       return parts.join(", ")

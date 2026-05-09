@@ -66,16 +66,26 @@ Before writing PLAN.md, present back to the user what you have inferred from the
    - "I'm assuming CDC native tests (Test.serviceAccount FlowToken Minter)."
    - "I'm assuming a single contract (not multi-contract architecture)."
    - "I'm assuming on-chain logic only (no frontend)."
-3. **Offer a single consolidating question**: "Is this understanding correct? Anything to add or change before I draft the plan?"
+3. **Use `Question.ask` for the consolidating question** — NOT free text. This eliminates ambiguity in interpreting the user's response. The user clicks a button; you cannot misread silence or vague affirmation as confirmation.
 
-Then WAIT for the user's response. The interaction is a LOOP, not a one-shot:
+   Call shape:
+   ```
+   Question.ask({
+     question: "Does this understanding match what you want? I'll draft PLAN.md once you confirm.",
+     options: [
+       { label: "Yes, draft the plan now", description: "Proceed with the inferences as listed" },
+       { label: "I want to adjust an inference", description: "I'll point out what's wrong, you re-present" },
+       { label: "I want to add more context", description: "I have additional requirements not captured above" }
+     ]
+   })
+   ```
 
-- The user may **confirm explicitly** ("yes, proceed", "looks good, write the plan", "go ahead") → ONLY then proceed to write PLAN.md.
-- The user may **correct an inference** → adjust the list, re-present the FULL updated understanding, and ask the consolidating question AGAIN. Loop.
-- The user may **add context** → incorporate, re-present, ask again. Loop.
-- The user may give **vague affirmation** ("ok", "sure", silence) without engaging the inferences → DO NOT proceed; treat as ambiguous and ask once more "Are all of the above correct as I stated them? Or would you like to adjust any inference before I draft?"
+The interaction is a LOOP, not a one-shot:
 
-Only an EXPLICIT positive confirmation about the entire understanding-list (or a clear directive to proceed) is sufficient to start drafting PLAN.md. There is NO cap on the number of refinement rounds. Patience here saves a wrong plan and a re-do.
+- **"Yes, draft the plan now"** → and ONLY this option triggers writing PLAN.md.
+- **"I want to adjust an inference"** OR **"I want to add more context"** → after the user clicks, follow up via free text ("Which inference would you like to adjust?" or "What would you like to add?"), incorporate the response, re-present the FULL updated understanding-list, and call `Question.ask` AGAIN with the same three options. Loop until the user picks "Yes, draft the plan now".
+
+There is NO cap on refinement rounds. Free-text replies like "ok", "sure", or silence do NOT proceed — the model only proceeds when the explicit button is clicked. Patience here saves a wrong plan and a re-do.
 
 DO NOT enumerate 5+ separate questions in any single round. The understanding-list IS your check; the user edits it across as many rounds as they need.
 

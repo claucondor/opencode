@@ -116,6 +116,7 @@ export namespace Agent {
         name: "plan",
         description: "Plan mode. Disallows all edit tools.",
         prompt: PROMPT_PLAN,
+        model: { providerID: "opencode-go", modelID: "qwen3.5-plus" },
         options: {},
         permission: PermissionNext.merge(
           defaults,
@@ -350,7 +351,7 @@ export namespace Agent {
         description:
           "Cadence security auditor. Finds exploitable vulnerabilities, logic errors, and best practice violations. Produces structured findings with severity, exploit steps, and exact fixes. Use before any testnet/mainnet deploy.",
         prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SECURITY_AUDITOR,
-        model: { providerID: "opencode-go", modelID: "kimi-k2.6" },
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-pro" },
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
@@ -394,7 +395,7 @@ export namespace Agent {
         description:
           "Flow test architect. Designs and runs complete CDC and Go/overflow test suites for Cadence contracts. Writes adversarial tests from security-auditor findings. Never reports pass without running tests.",
         prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_TEST_ARCHITECT,
-        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        model: { providerID: "opencode-go", modelID: "qwen3.5-plus" },
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
@@ -438,7 +439,7 @@ export namespace Agent {
         description:
           "Flow cross-VM bridge specialist. Owns the Cadence ↔ EVM boundary: EVM.dryCall, coa.call, manual ABI encoding/decoding, COA management. Use when a transaction needs to read or write EVM state from Cadence.",
         prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_CROSS_VM_BRIDGE,
-        model: { providerID: "opencode-go", modelID: "kimi-k2.6" },
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
@@ -482,7 +483,7 @@ export namespace Agent {
         description:
           "Flow economic designer. Translates CU profiler numbers into protocol parameters: INDEX_FEE, treasury splits, royalty economics, solvency analysis. Always works from cu-profiler output — never estimates independently.",
         prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_ECONOMIC_DESIGNER,
-        model: { providerID: "opencode-go", modelID: "qwen3.6-plus" },
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
@@ -504,7 +505,7 @@ export namespace Agent {
         description:
           "Flow storage architect. Redesigns Cadence resource and storage-path layouts to minimize CU. First agent to call when a transaction is near the 9,999 CU wall. Knows atree internals, dict vs array cost, inlining rules.",
         prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_STORAGE_ARCHITECT,
-        model: { providerID: "opencode-go", modelID: "kimi-k2.6" },
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({
@@ -712,7 +713,7 @@ export namespace Agent {
         description:
           "Read-only threat modeling against a draft plan. Runs LAST among explorers, after all parallel explorers have returned. Spawn when the draft plan includes payment flows, resource hold/release, cross-VM interactions, or dynamic pricing.",
         prompt: PROMPT_FLOW_SECURITY_PRE_REVIEW,
-        model: { providerID: "opencode-go", modelID: "deepseek-v4-pro" },
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
           PermissionNext.fromConfig({

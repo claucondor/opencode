@@ -622,14 +622,23 @@ export namespace ProviderTransform {
     // coding/implementation tasks. Empirically validated by model-sweep: Non-think
     // achieves ~88% pass rate at ~60% cost vs Think-High (100%/baseline). Cost +
     // latency win vastly outweighs the marginal quality drop for writer-class.
-    // For tasks that genuinely need reasoning, override per-agent via options.
-    // The opencode-go gateway drops `extra_body`; this MUST be top-level.
-    if (
-      input.model.providerID === "opencode-go" &&
-      input.model.api.id.startsWith("deepseek-v4-flash") &&
-      !input.providerOptions?.thinking
-    ) {
-      result["thinking"] = { type: "disabled" }
+    // For tasks that genuinely need reasoning, override per-agent in agent.ts:
+    //   options: { thinking: { type: "enabled" }, reasoning_effort: "high" }
+    // Those flow through providerOptions.openaiCompatible by the time we see them
+    // here. The opencode-go gateway drops `extra_body`; thinking MUST be top-level.
+    if (input.model.providerID === "opencode-go" && input.model.api.id.startsWith("deepseek-v4-flash")) {
+      const agentThinking =
+        input.providerOptions?.openaiCompatible?.thinking ??
+        input.providerOptions?.thinking
+      if (agentThinking) {
+        result["thinking"] = agentThinking
+        const agentEffort =
+          input.providerOptions?.openaiCompatible?.reasoning_effort ??
+          input.providerOptions?.reasoning_effort
+        if (agentEffort) result["reasoning_effort"] = agentEffort
+      } else {
+        result["thinking"] = { type: "disabled" }
+      }
     }
 
     if (input.model.providerID === "openai" || input.providerOptions?.setCacheKey) {

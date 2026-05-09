@@ -457,7 +457,14 @@ export namespace Agent {
           }),
           user,
         ),
-        options: {},
+        options: {
+          providerOptions: {
+            openaiCompatible: {
+              thinking: { type: "enabled" },
+              reasoning_effort: "high",
+            },
+          },
+        },
         mode: "subagent",
         native: true,
       },
@@ -479,7 +486,14 @@ export namespace Agent {
           }),
           user,
         ),
-        options: {},
+        options: {
+          providerOptions: {
+            openaiCompatible: {
+              thinking: { type: "enabled" },
+              reasoning_effort: "high",
+            },
+          },
+        },
         mode: "subagent",
         native: true,
       },
@@ -501,7 +515,14 @@ export namespace Agent {
           }),
           user,
         ),
-        options: {},
+        options: {
+          providerOptions: {
+            openaiCompatible: {
+              thinking: { type: "enabled" },
+              reasoning_effort: "high",
+            },
+          },
+        },
         mode: "subagent",
         native: true,
       },
@@ -523,7 +544,14 @@ export namespace Agent {
           }),
           user,
         ),
-        options: {},
+        options: {
+          providerOptions: {
+            openaiCompatible: {
+              thinking: { type: "enabled" },
+              reasoning_effort: "high",
+            },
+          },
+        },
         mode: "subagent",
         native: true,
       },

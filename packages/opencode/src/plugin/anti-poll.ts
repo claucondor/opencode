@@ -18,6 +18,7 @@ const ACTION_TOOLS = new Set([
   "team_approve_plan",
   "team_accept_appeal",
   "team_tasks",
+  "team_wait",
   "update_plan",
   "plan_exit",
 ])

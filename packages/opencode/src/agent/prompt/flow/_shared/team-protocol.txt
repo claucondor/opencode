@@ -137,6 +137,57 @@ and continue. There is NO blocking call. There is NO polling.
 ✅ Right: finish your tool call, return to the user-text turn, end run.
 ❌ Wrong: looping in place, polling the inbox, or asking "are you done yet?".
 
+### Use team_wait to end your turn cleanly
+
+When you have nothing actionable left and need to wait — use `team_wait`.
+It is a universal "I am parked" signal that ends your turn AND tells the
+lead you are intentionally idle (not stuck). Works for orchestrator AND
+teammates AND any agent in any session.
+
+```
+team_wait({ reason: "what you're waiting for" })
+```
+
+The tool returns immediately. Your turn ends as soon as it returns. Then
+autoWake will resume you with a fresh user-message when there is genuinely
+new state — a teammate Handoff Block, a story status change, a scheduled
+event, or a direct message from the lead. Until then there is nothing to do.
+
+⚠️ Hard rule: after `team_wait`, do NOT call any other tool this turn.
+The post-park guard rejects any tool call that comes after `team_wait`
+with `STOP_PARKED`. The right pattern is one final `team_wait`, then
+silence — autoWake handles the rest.
+
+#### Lifecycle examples
+
+ORCHESTRATOR after spawning teammates and waiting for handoffs:
+```
+team_spawn(...)            # spawn writer for T02
+team_spawn(...)            # spawn writer for T03
+team_wait({ reason: "writers T02+T03 in flight, waiting for handoffs" })
+# turn ends. autoWake fires when first handoff arrives.
+```
+
+TEAMMATE after sending a Handoff Block:
+```
+team_message(to: "lead", text: "Status: DONE\nOutput files: ...")
+team_wait({ reason: "handoff sent, awaiting next instruction or shutdown" })
+# turn ends. autoWake fires when lead sends next instruction or team_shutdown.
+```
+
+This is what enables clean teammate lifecycles: spawn → work → handoff →
+**wait** → (lead decides next: revision request, new task, or team_shutdown).
+Without team_wait, parked teammates loop polling — wasting tokens until
+the lead notices.
+
+#### Why a tool and not just "stop emitting calls"?
+
+Some models are trained to always emit a tool call ("agentic mode"). When
+those models try to "just stop", they instead loop on team_check / team_status /
+or repeated team_message — their training prior fights against ending the
+turn with text-only output. `team_wait` is a syntactic ritual that satisfies
+the prior while semantically being a no-op end-of-turn signal. Use it.
+
 ## Cross-boundary edit protocol
 
 When you need to edit a file that is NOT in your story's `## Output files`

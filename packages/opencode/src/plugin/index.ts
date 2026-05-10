@@ -19,6 +19,8 @@ import { AntiPollPlugin } from "./anti-poll"
 import { BashScopePlugin } from "./bash-scope"
 import { StoryCreationBlockPlugin } from "./story-creation-block"
 import { BrainFrameworkGuardPlugin } from "./brain-framework-guard"
+import { RepeatedCallGuardPlugin } from "./repeated-call-guard"
+import { PostParkGuardPlugin } from "./post-park-guard"
 
 export namespace Plugin {
   const log = Log.create({ service: "plugin" })
@@ -37,6 +39,8 @@ export namespace Plugin {
     BashScopePlugin,
     StoryCreationBlockPlugin,
     BrainFrameworkGuardPlugin,
+    RepeatedCallGuardPlugin,
+    PostParkGuardPlugin,
   ]
 
   const state = Instance.state(async () => {

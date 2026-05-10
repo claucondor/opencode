@@ -1120,6 +1120,83 @@ export const TeamHeartbeatTool = Tool.define("team_heartbeat", {
 })
 
 /**
+ * Park yourself. Universal "I have nothing actionable right now" signal that
+ * ends the agent's current turn cleanly. Available to orchestrator AND
+ * teammates AND any agent in any session — anyone who has delegated /
+ * handed-off and is waiting on someone else's response.
+ *
+ * The post-park guard plugin enforces "no more tool calls this turn" once
+ * team_wait fires, which is what makes it a reliable end-of-turn affordance
+ * for models that are trained to always emit a tool call. Without an explicit
+ * "park" tool, those models loop — calling team_check / team_status / team_message
+ * over and over because their training prior says "must do something". With
+ * team_wait they have a syntactic ritual to satisfy that prior while
+ * legitimately ending the turn.
+ *
+ * If the caller is a team member, the activity record is updated to
+ * "parked: <reason>" so the lead can see who is waiting and on what.
+ * Lead can then team_shutdown a parked teammate when they are no longer needed.
+ */
+export const TeamWaitTool = Tool.define("team_wait", {
+  description:
+    "Park yourself and END your current turn. Use this when you have delegated all your work " +
+    "and have nothing actionable left to do — the orchestrator after spawning teammates and " +
+    "waiting for handoffs, OR a teammate after sending a Handoff Block and waiting for the " +
+    "lead's next instruction. Your turn ENDS as soon as this tool returns — calling any other " +
+    "tool after team_wait will be rejected by the post-park guard. autoWake delivers the next " +
+    "teammate message, status change, or scheduled event as a fresh user-message that resumes you. " +
+    "If you are a teammate, your activity record is updated so the lead can see you are parked " +
+    "(and may decide to shut you down with team_shutdown).",
+  parameters: z.object({
+    reason: z
+      .string()
+      .max(200, "reason must be 200 characters or fewer")
+      .optional()
+      .describe(
+        "One-line description of what you are waiting for, e.g. 'writer T02 completion', " +
+          "'lead approval on plan', 'next instruction after handoff'. Surfaces in logs and " +
+          "in the team's activity view so the lead understands why you are parked.",
+      ),
+  }),
+  async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+    const reason = params.reason?.trim() ?? ""
+    const teamInfo = await Team.findBySession(ctx.sessionID)
+
+    // Best-effort: if the caller is a team member, mark their activity as
+    // "parked: <reason>" so the lead can see who is waiting on what. We do
+    // NOT throw if they are not in a team — team_wait is universal and
+    // works in any session as a turn-end ritual.
+    if (teamInfo && teamInfo.role === "member" && teamInfo.memberName) {
+      const text = reason ? `parked: ${reason}` : "parked"
+      const now = Date.now()
+      await Team.setActivity(teamInfo.team.name, teamInfo.memberName, {
+        text,
+        startedAtMs: now,
+        // Long ETA — the parked state lasts until autoWake or shutdown.
+        // Heartbeat clamps to 1h max so we use the upper bound.
+        expectedDoneAtMs: now + 60 * 60 * 1000,
+      })
+    }
+
+    const reasonSuffix = reason ? `: ${reason}` : ""
+    return {
+      title: `Parked${reasonSuffix}`,
+      output:
+        `Session parked${reasonSuffix}. Your turn ends now — DO NOT call any more tools this turn. ` +
+        `The post-park guard will reject any subsequent tool call until autoWake delivers a new user message ` +
+        `(teammate Handoff Block, story status change, scheduled event, or direct lead message). ` +
+        `Output a single short text response acknowledging the park, or output nothing at all.`,
+      metadata: {
+        parked: true,
+        reason: reason || null,
+        teamRole: teamInfo?.role ?? null,
+        memberName: teamInfo?.memberName ?? null,
+      },
+    }
+  },
+})
+
+/**
  * Snapshot of the team — every member's status and current heartbeat (if any),
  * so the orchestrator can decide whether a status_check would be premature.
  */

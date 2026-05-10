@@ -44,6 +44,7 @@ import {
   TeamHeartbeatTool,
   TeamStatusTool,
   TeamCheckTool,
+  TeamWaitTool,
 } from "./team"
 
 export namespace ToolRegistry {
@@ -153,6 +154,7 @@ export namespace ToolRegistry {
         TeamHeartbeatTool,
         TeamStatusTool,
         TeamCheckTool,
+        TeamWaitTool,
       ] : []),
       ...custom,
     ]

@@ -29,7 +29,7 @@ function frameworksForCadenceFile(absPath: string): readonly string[] {
   // Normalize separators for the path checks
   const norm = absPath.replace(/\\/g, "/")
   if (/\/cadence\/tests\/[^/]+_test\.cdc$/.test(norm)) {
-    return ["cadence-cdc", "cadence-testing", "cadence-lang"]
+    return ["cadence-cdc", "cadence-lang"]
   }
   if (/\/cadence\/contracts\//.test(norm)) {
     return ["cadence-lang", "cadence-tokens", "cadence-audit"]

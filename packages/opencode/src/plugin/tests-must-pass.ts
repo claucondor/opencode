@@ -196,13 +196,10 @@ export async function TestsMustPassPlugin(_input: PluginInput): Promise<Hooks> {
           `flow test reported failures — test file was written but the test does not pass. ` +
           `Re-Edit the file to fix the failing assertions or compile errors before any other tool call. ` +
           `Do not report DONE until \`flow test --name <test>\` exits 0 for every test file you touched.\n\n${summary}`
-        // Test-context bundle: canonical cadence-cdc + alias mistagged
-        // bucket cadence-testing (3 entries with skill-name-as-framework
-        // confusion not yet migrated) + cadence-lang (43 entries — many
-        // testing gotchas live there because the writer proposed at lang level).
+        // Test-context bundle: canonical cadence-cdc + cadence-lang where many
+        // testing gotchas live (43 entries vs cadence-cdc's tighter set).
         const brainHelp = await searchBrainForError(summary, [
           "cadence-cdc",
-          "cadence-testing",
           "cadence-lang",
         ]).catch(() => null)
         throw new Error(brainHelp ? `${baseMessage}\n\n---\n${brainHelp}` : baseMessage)

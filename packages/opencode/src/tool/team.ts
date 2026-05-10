@@ -6,6 +6,7 @@ import { Team, TeamTasks, WRITE_TOOLS, auditMemberFiles, type TeamTask, type Wak
 import { TeamMessaging } from "../team/messaging"
 import { Inbox } from "../team/inbox"
 import { Session } from "../session"
+import { SessionPrompt } from "../session/prompt"
 import { Agent } from "../agent/agent"
 import { Provider } from "../provider/provider"
 import { Instance } from "../project/instance"
@@ -1179,13 +1180,33 @@ export const TeamWaitTool = Tool.define("team_wait", {
     }
 
     const reasonSuffix = reason ? `: ${reason}` : ""
+
+    // FORCE the turn to end by aborting the session's prompt loop. Without
+    // this, the model often emits more tool calls after team_wait — the
+    // training prior to "always emit a tool" overrides the prompt's
+    // instruction to stop. Aborting the prompt loop terminates the
+    // current generation cycle; the tool result is still persisted as
+    // part of this assistant message, and the next user message
+    // (autoWake or direct) creates a fresh prompt loop.
+    //
+    // Scheduled via queueMicrotask so the tool's return value lands on
+    // the assistant message FIRST, then the abort fires before the model
+    // gets a chance to continue.
+    queueMicrotask(() => {
+      try {
+        SessionPrompt.cancel(ctx.sessionID)
+      } catch (err) {
+        // Best-effort. The post-park guard plugin still catches any
+        // stray tool calls if the abort somehow doesn't propagate.
+      }
+    })
+
     return {
       title: `Parked${reasonSuffix}`,
       output:
-        `Session parked${reasonSuffix}. Your turn ends now — DO NOT call any more tools this turn. ` +
-        `The post-park guard will reject any subsequent tool call until autoWake delivers a new user message ` +
-        `(teammate Handoff Block, story status change, scheduled event, or direct lead message). ` +
-        `Output a single short text response acknowledging the park, or output nothing at all.`,
+        `Session parked${reasonSuffix}. Your turn ends now. ` +
+        `autoWake will deliver the next user-message (teammate Handoff Block, story status change, ` +
+        `scheduled event, or direct lead message) when there is genuinely new state to act on.`,
       metadata: {
         parked: true,
         reason: reason || null,

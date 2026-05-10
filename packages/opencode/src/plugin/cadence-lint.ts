@@ -16,6 +16,34 @@ const LINT_TIMEOUT_MS = 30_000
 const MAX_LINT_LINES = 50
 
 /**
+ * Pick the brain framework bundle for a Cadence file based on its path.
+ * Tests live in their own bucket; everything else is language-level
+ * code that may also touch tokens or scripts.
+ *
+ * Bundles include 2-3 frameworks each — parallel queries to all of them
+ * recover entries that are mistagged or that legitimately live in a
+ * neighboring bucket. See packages/opencode/src/plugin/_shared/brain-search.ts
+ * for the merge/dedupe logic.
+ */
+function frameworksForCadenceFile(absPath: string): readonly string[] {
+  // Normalize separators for the path checks
+  const norm = absPath.replace(/\\/g, "/")
+  if (/\/cadence\/tests\/[^/]+_test\.cdc$/.test(norm)) {
+    return ["cadence-cdc", "cadence-testing", "cadence-lang"]
+  }
+  if (/\/cadence\/contracts\//.test(norm)) {
+    return ["cadence-lang", "cadence-tokens", "cadence-audit"]
+  }
+  if (/\/cadence\/transactions\//.test(norm)) {
+    return ["cadence-lang", "flow-cli", "cadence-tokens"]
+  }
+  if (/\/cadence\/scripts\//.test(norm)) {
+    return ["cadence-lang", "cadence-cdc"]
+  }
+  return ["cadence-lang"]
+}
+
+/**
  * Pending call map: callID → list of .cdc file paths that were touched by
  * the tool call. Populated in tool.execute.before, consumed in tool.execute.after.
  */
@@ -170,8 +198,18 @@ export async function CadenceLintPlugin(_input: PluginInput): Promise<Hooks> {
           `Cadence lint reported errors — file was written but is invalid. ` +
           `Re-Edit the file to fix every reported error before any other tool call. ` +
           `Do not report DONE until the next save lints clean.\n\n${summary}`
-        log.info("brain inject: querying", { sessionID: input.sessionID, queryLen: summary.length })
-        const brainHelp = await searchBrainForError(summary).catch((err) => {
+        // Bundle is derived from the FIRST failing file's path. In the
+        // common case all failing files share a directory anyway. Mixing
+        // contracts + tests in one tool call is rare enough that biasing
+        // toward the first file's bundle is acceptable.
+        const firstFailedPath = cdcPaths[0] ?? ""
+        const frameworks = frameworksForCadenceFile(firstFailedPath)
+        log.info("brain inject: querying", {
+          sessionID: input.sessionID,
+          queryLen: summary.length,
+          frameworks: frameworks.join(","),
+        })
+        const brainHelp = await searchBrainForError(summary, frameworks).catch((err) => {
           log.warn("brain inject: search threw", { error: err instanceof Error ? err.message : String(err) })
           return null
         })

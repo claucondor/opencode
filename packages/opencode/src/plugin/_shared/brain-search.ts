@@ -85,6 +85,50 @@ function labelFor(r: SearchResult): string {
 }
 
 /**
+ * One scoped HTTP call to the brain. Returns the parsed result list,
+ * or [] on any failure / timeout / non-2xx. Caller orchestrates merging
+ * across frameworks.
+ */
+async function oneSearch(
+  query: string,
+  framework: string | undefined,
+  key: string,
+  signal: AbortSignal,
+): Promise<SearchResult[]> {
+  try {
+    const body: Record<string, unknown> = {
+      query,
+      limit: 5,
+      include_pending: true,
+    }
+    if (framework) body.framework = framework
+    const res = await fetch(`${BRAIN_URL}/api/v2/knowledge/search`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-flowcode-key": key,
+        "x-flowcode-caller": "plugin-hook",
+      },
+      signal,
+      body: JSON.stringify(body),
+    })
+    if (!res.ok) {
+      log.info("brain search non-2xx", { status: res.status, framework })
+      return []
+    }
+    const data = (await res.json()) as SearchResponse
+    return data.results ?? []
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === "AbortError") {
+      log.info("brain search timed out", { timeoutMs: SEARCH_TIMEOUT_MS, framework })
+    } else {
+      log.info("brain search error", { error: err instanceof Error ? err.message : String(err), framework })
+    }
+    return []
+  }
+}
+
+/**
  * Query the brain with a free-text error symptom. Returns a markdown
  * block ready to append to a thrown error, or null when:
  *   - FLOWCODE_AGENT_KEY is unset/empty
@@ -92,8 +136,24 @@ function labelFor(r: SearchResult): string {
  *
  * Callers MUST treat null as "no help available" and proceed with their
  * original error message unchanged.
+ *
+ * `frameworks` is a bundle of framework values to scope the search.
+ *   - Empty / undefined: single unscoped query (legacy behavior).
+ *   - Non-empty: N parallel scoped queries, merged by id (dedupe), sorted
+ *     by score, top-N rendered. This compensates for two realities:
+ *       (1) the canonical bucket per domain is often small (e.g. cadence-cdc
+ *           has only a handful of entries) and broader domains like
+ *           cadence-lang carry test-relevant gotchas
+ *       (2) some entries are mistagged from the skill-name-as-framework
+ *           confusion, so including the related strings recovers them
+ *
+ *   The single 5-second hard timeout covers all parallel queries — they
+ *   race on the same AbortSignal so a slow backend doesn't blow the budget.
  */
-export async function searchBrainForError(errorText: string): Promise<string | null> {
+export async function searchBrainForError(
+  errorText: string,
+  frameworks: readonly string[] = [],
+): Promise<string | null> {
   const key = process.env.FLOWCODE_AGENT_KEY ?? ""
   if (!key) return null
   if (!errorText || errorText.trim().length === 0) return null
@@ -103,32 +163,28 @@ export async function searchBrainForError(errorText: string): Promise<string | n
   const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS)
 
   try {
-    const res = await fetch(`${BRAIN_URL}/api/v2/knowledge/search`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-flowcode-key": key,
-        "x-flowcode-caller": "plugin-hook",
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        query,
-        limit: 3,
-        include_pending: true,
-      }),
-    })
+    const queries =
+      frameworks.length > 0
+        ? frameworks.map((fw) => oneSearch(query, fw, key, controller.signal))
+        : [oneSearch(query, undefined, key, controller.signal)]
 
-    if (!res.ok) {
-      log.info("brain search non-2xx", { status: res.status })
-      return null
+    const lists = await Promise.all(queries)
+
+    // Merge, dedupe by id, filter by MIN_SCORE, sort by score desc.
+    const seen = new Set<string>()
+    const merged: SearchResult[] = []
+    for (const list of lists) {
+      for (const r of list) {
+        if (typeof r.score !== "number" || r.score < MIN_SCORE) continue
+        if (!r.id || seen.has(r.id)) continue
+        seen.add(r.id)
+        merged.push(r)
+      }
     }
+    if (merged.length === 0) return null
+    merged.sort((a, b) => b.score - a.score)
 
-    const data = (await res.json()) as SearchResponse
-    const all = data.results ?? []
-    const filtered = all.filter((r) => typeof r.score === "number" && r.score >= MIN_SCORE)
-    if (filtered.length === 0) return null
-
-    const top = filtered.slice(0, MAX_RESULTS_IN_OUTPUT)
+    const top = merged.slice(0, MAX_RESULTS_IN_OUTPUT)
     const lines: string[] = ["🧠 Brain knowledge that may apply:", ""]
     for (const r of top) {
       const score = r.score.toFixed(2)
@@ -141,13 +197,6 @@ export async function searchBrainForError(errorText: string): Promise<string | n
     // If every result had empty body (unlikely but possible), bail out.
     if (lines.length <= 2) return null
     return lines.join("\n").trimEnd()
-  } catch (err: unknown) {
-    if (err instanceof Error && err.name === "AbortError") {
-      log.info("brain search timed out", { timeoutMs: SEARCH_TIMEOUT_MS })
-    } else {
-      log.info("brain search error", { error: err instanceof Error ? err.message : String(err) })
-    }
-    return null
   } finally {
     clearTimeout(timer)
   }

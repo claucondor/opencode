@@ -18,6 +18,7 @@ import { TestsMustPassPlugin } from "./tests-must-pass"
 import { AntiPollPlugin } from "./anti-poll"
 import { BashScopePlugin } from "./bash-scope"
 import { StoryCreationBlockPlugin } from "./story-creation-block"
+import { BrainFrameworkGuardPlugin } from "./brain-framework-guard"
 
 export namespace Plugin {
   const log = Log.create({ service: "plugin" })
@@ -35,6 +36,7 @@ export namespace Plugin {
     AntiPollPlugin,
     BashScopePlugin,
     StoryCreationBlockPlugin,
+    BrainFrameworkGuardPlugin,
   ]
 
   const state = Instance.state(async () => {

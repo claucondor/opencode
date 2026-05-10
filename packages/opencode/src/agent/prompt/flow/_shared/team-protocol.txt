@@ -395,6 +395,33 @@ The brain serves two audiences at once:
 Always pass `framework: "<your framework>"` to scope results — your
 specialist prompt below tells you which framework string to use.
 
+### Framework allowlist — these are the ONLY valid values
+
+| `framework` value   | domain it covers                                          |
+|---------------------|------------------------------------------------------------|
+| `cadence-lang`      | language syntax, access modifiers, resources, lifecycle    |
+| `cadence-cdc`       | flow test framework (Test.* API, _test.cdc files)          |
+| `cadence-tokens`    | FungibleToken / NonFungibleToken / MetadataViews patterns  |
+| `cadence-deploy`    | flow CLI deploy, flow.json, post-deploy verification        |
+| `cadence-audit`     | security findings, vulnerability patterns                   |
+| `cadence-cu`        | CU profiling, storage cost, atree internals                 |
+| `cadence-cross-vm`  | Flow EVM bridge, COA pattern, cross-VM atomicity            |
+| `cadence-economics` | tokenomics, fee design, treasury/royalty splits             |
+| `fcl-react`         | FCL + React + @onflow/react-sdk                             |
+| `flow-cli`          | flow CLI usage outside deploy (accounts, scripts, init)     |
+
+⚠️ **Skill names are NOT framework values.** A common failure: agents see
+`skill("cadence-testing")` in their prompt and propose to brain with
+`framework: "cadence-testing"` — that string is NOT in the allowlist
+and gets rejected. The skill is the test-framework REFERENCE bundle;
+the framework is the brain BUCKET. For testing patterns, use
+`framework: "cadence-cdc"`. Same risk applies to other skills — when
+unsure, look at the table above, not at your `skill(...)` line.
+
+A guard plugin in opencode rejects `brain_propose` with a framework
+outside this list. If you see `BRAIN_FRAMEWORK_REJECTED` in an error,
+check the table — you used a string that is not allowed.
+
 ### Reading brain results
 
 For each search:

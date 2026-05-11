@@ -1219,17 +1219,20 @@ export const TeamWaitTool = Tool.define("team_wait", {
     // part of this assistant message, and the next user message
     // (autoWake or direct) creates a fresh prompt loop.
     //
-    // Scheduled via queueMicrotask so the tool's return value lands on
-    // the assistant message FIRST, then the abort fires before the model
-    // gets a chance to continue.
-    queueMicrotask(() => {
+    // setTimeout(0) instead of queueMicrotask: lets all pending awaits in the
+    // tool-result persist chain complete BEFORE the abort fires. queueMicrotask
+    // runs before the next macrotask and can interrupt mid-persist, leaving the
+    // tool part in a non-"completed" state — which the processor's abort
+    // cleanup then overwrites with "Tool execution aborted", wiping team_wait's
+    // actual "Parked" message.
+    setTimeout(() => {
       try {
         SessionPrompt.cancel(ctx.sessionID)
       } catch (err) {
         // Best-effort. The post-park guard plugin still catches any
         // stray tool calls if the abort somehow doesn't propagate.
       }
-    })
+    }, 0)
 
     return {
       title: `Parked${reasonSuffix}`,

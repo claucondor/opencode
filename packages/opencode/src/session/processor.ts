@@ -379,6 +379,13 @@ export namespace SessionProcessor {
           const p = await MessageV2.parts(input.assistantMessage.id)
           for (const part of p) {
             if (part.type === "tool" && part.state.status !== "completed" && part.state.status !== "error") {
+              // team_wait intentionally triggers an abort to force turn-end.
+              // Its execute() returned a "Parked" result; if the persist is mid-flight
+              // when the abort fires, we still want that result preserved — not
+              // overwritten with the generic "Tool execution aborted" error.
+              const toolName = (part as { tool?: string }).tool
+              if (toolName === "team_wait") continue
+
               await Session.updatePart({
                 ...part,
                 state: {

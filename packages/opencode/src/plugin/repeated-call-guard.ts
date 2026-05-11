@@ -1,6 +1,6 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Log } from "../util/log"
-import { Session } from "../session"
+import { MessageWindow } from "../session/message-window"
 
 const log = Log.create({ service: "plugin.repeated-call-guard" })
 
@@ -70,32 +70,12 @@ export async function RepeatedCallGuardPlugin(_input: PluginInput): Promise<Hook
       const args = (output.args ?? {}) as unknown
       const currentFp = fingerprint(input.tool, args)
 
-      const msgs = await Session.messages({ sessionID })
-
-      // Window starts after the last user-role message — that is the
-      // current "turn". A fresh user message resets the count.
-      let lastUserIdx = -1
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i].info.role === "user") {
-          lastUserIdx = i
-          break
-        }
-      }
-      const window = lastUserIdx === -1 ? msgs : msgs.slice(lastUserIdx + 1)
+      const tools = await MessageWindow.toolsThisTurn(sessionID, input.callID)
 
       let identicalCount = 0
-      for (const msg of window) {
-        if (msg.info.role !== "assistant") continue
-        for (const part of msg.parts) {
-          if (part.type !== "tool") continue
-          const tp = part as { tool?: string; type: string; callID?: string; state?: { input?: unknown } }
-          if (input.callID && tp.callID === input.callID) continue
-          const toolName = tp.tool
-          if (!toolName || toolName !== input.tool) continue
-          // The tool's input args live in part.state.input on the assistant message.
-          const priorArgs = tp.state?.input ?? {}
-          if (fingerprint(toolName, priorArgs) === currentFp) identicalCount++
-        }
+      for (const t of tools) {
+        if (t.tool !== input.tool) continue
+        if (fingerprint(t.tool, t.args) === currentFp) identicalCount++
       }
 
       if (identicalCount < MAX_IDENTICAL_CALLS) return

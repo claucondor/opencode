@@ -1,6 +1,6 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Log } from "../util/log"
-import { Session } from "../session"
+import { MessageWindow } from "../session/message-window"
 
 const log = Log.create({ service: "plugin.anti-poll" })
 
@@ -40,34 +40,15 @@ export async function AntiPollPlugin(_input: PluginInput): Promise<Hooks> {
       const sessionID = input.sessionID
       if (!sessionID) return
 
-      const msgs = await Session.messages({ sessionID })
-
-      let lastUserIdx = -1
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        if (msgs[i].info.role === "user") {
-          lastUserIdx = i
-          break
-        }
-      }
-
-      const window = lastUserIdx === -1 ? msgs : msgs.slice(lastUserIdx + 1)
+      const tools = await MessageWindow.toolsThisTurn(sessionID, input.callID)
 
       let pollingToolUses = 0
       let actionToolUses = 0
       const recentTools: string[] = []
-
-      for (const msg of window) {
-        if (msg.info.role !== "assistant") continue
-        for (const part of msg.parts) {
-          if (part.type !== "tool") continue
-          const tp = part as { tool?: string; type: string; callID?: string }
-          if (input.callID && tp.callID === input.callID) continue
-          const toolName = tp.tool
-          if (!toolName) continue
-          recentTools.push(toolName)
-          if (POLLING_TOOLS.has(toolName)) pollingToolUses++
-          if (ACTION_TOOLS.has(toolName)) actionToolUses++
-        }
+      for (const t of tools) {
+        recentTools.push(t.tool)
+        if (POLLING_TOOLS.has(t.tool)) pollingToolUses++
+        if (ACTION_TOOLS.has(t.tool)) actionToolUses++
       }
 
       if (actionToolUses > pollingToolUses) return

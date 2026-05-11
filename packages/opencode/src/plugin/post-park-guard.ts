@@ -1,6 +1,6 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Log } from "../util/log"
-import { Session } from "../session"
+import { MessageWindow } from "../session/message-window"
 
 const log = Log.create({ service: "plugin.post-park-guard" })
 
@@ -17,47 +17,15 @@ const log = Log.create({ service: "plugin.post-park-guard" })
  *   2. Agent calls team_wait, then any other tool. Same loop, different
  *      tool. Both are rejected.
  */
-function findMostRecentToolThisTurn(
-  messages: Awaited<ReturnType<typeof Session.messages>>,
-  currentCallID: string | undefined,
-): string | undefined {
-  let lastUserIdx = -1
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].info.role === "user") {
-      lastUserIdx = i
-      break
-    }
-  }
-  const window = lastUserIdx === -1 ? messages : messages.slice(lastUserIdx + 1)
-
-  for (let i = window.length - 1; i >= 0; i--) {
-    const msg = window[i]
-    if (msg.info.role !== "assistant") continue
-    for (let j = msg.parts.length - 1; j >= 0; j--) {
-      const part = msg.parts[j]
-      if (part.type !== "tool") continue
-      const tp = part as { tool?: string; type: string; callID?: string }
-      // Skip the current in-flight call — tool.execute.before runs AFTER
-      // opencode persists the tool_use part to the message history. Without
-      // this skip, the guard would see the very call it's evaluating as
-      // "the most recent tool" and reject the FIRST team_wait, which
-      // defeats the entire purpose of the tool.
-      if (currentCallID && tp.callID === currentCallID) continue
-      if (tp.tool) return tp.tool
-    }
-  }
-  return undefined
-}
-
 export async function PostParkGuardPlugin(_input: PluginInput): Promise<Hooks> {
   return {
     "tool.execute.before": async (input, _output) => {
       const sessionID = input.sessionID
       if (!sessionID) return
 
-      const msgs = await Session.messages({ sessionID })
-      const mostRecent = findMostRecentToolThisTurn(msgs, input.callID)
-      if (mostRecent !== "team_wait") return
+      const tools = await MessageWindow.toolsThisTurn(sessionID, input.callID)
+      const mostRecent = tools.at(-1)
+      if (mostRecent?.tool !== "team_wait") return
 
       log.warn("post-park violation", {
         sessionID,

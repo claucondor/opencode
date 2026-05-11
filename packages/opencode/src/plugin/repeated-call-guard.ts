@@ -88,7 +88,8 @@ export async function RepeatedCallGuardPlugin(_input: PluginInput): Promise<Hook
         if (msg.info.role !== "assistant") continue
         for (const part of msg.parts) {
           if (part.type !== "tool") continue
-          const tp = part as { tool?: string; type: string; state?: { input?: unknown } }
+          const tp = part as { tool?: string; type: string; callID?: string; state?: { input?: unknown } }
+          if (input.callID && tp.callID === input.callID) continue
           const toolName = tp.tool
           if (!toolName || toolName !== input.tool) continue
           // The tool's input args live in part.state.input on the assistant message.

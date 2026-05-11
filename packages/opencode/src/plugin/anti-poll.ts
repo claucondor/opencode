@@ -60,7 +60,8 @@ export async function AntiPollPlugin(_input: PluginInput): Promise<Hooks> {
         if (msg.info.role !== "assistant") continue
         for (const part of msg.parts) {
           if (part.type !== "tool") continue
-          const tp = part as { tool?: string; type: string }
+          const tp = part as { tool?: string; type: string; callID?: string }
+          if (input.callID && tp.callID === input.callID) continue
           const toolName = tp.tool
           if (!toolName) continue
           recentTools.push(toolName)

@@ -25,7 +25,7 @@ You receive in your spawn prompt:
 ## What to do
 
 1. brain_search for storage patterns relevant to this resource type.
-   framework: "cadence-storage", limit: 5
+   framework: "cadence-lang", limit: 5
    Apply any anti-pattern entries (e.g. {Address: [UInt64]} for membership)
    as hard constraints.
 

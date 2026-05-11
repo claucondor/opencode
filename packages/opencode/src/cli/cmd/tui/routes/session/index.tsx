@@ -220,7 +220,8 @@ export function Session() {
     if (part.id === lastSwitch) return
 
     if (part.tool === "plan_exit") {
-      local.agent.set("build")
+      const target = (part.state as any).metadata?.target ?? "build"
+      local.agent.set(target === "orchestrator" ? "orchestrator" : "build")
       lastSwitch = part.id
     } else if (part.tool === "plan_enter") {
       local.agent.set("plan")

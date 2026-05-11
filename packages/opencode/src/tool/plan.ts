@@ -1,5 +1,6 @@
 import z from "zod"
 import path from "path"
+import fs from "fs/promises"
 import { Tool } from "./tool"
 import { Question } from "../question"
 import { Session } from "../session"
@@ -660,6 +661,94 @@ export const PlanEnterTool = Tool.define("plan_enter", {
       title: "Switching to plan agent",
       output: `User confirmed to switch to plan mode. A new message has been created to switch you to plan mode. The plan file will be at ${plan}. Begin planning.`,
       metadata: {},
+    }
+  },
+})
+
+export const PlanArchiveTool = Tool.define("plan_archive", {
+  description:
+    "Archive the current iteration's PLAN.md, stories/, and audit-findings.md " +
+    "to .opencode/plans/archive/v<N>/. Auto-picks the next sequential version " +
+    "if not specified. Use when state-detection finds a prior plan that should " +
+    "be snapshotted before drafting v<N+1>. Refuses to overwrite an existing " +
+    "archive — pick a different version or clean up first.",
+  parameters: z.object({
+    version: z
+      .string()
+      .regex(/^v\d+$/, "version must match 'v<N>' like 'v1', 'v2'")
+      .optional()
+      .describe("Explicit version label like 'v2'. Omit to auto-detect the next sequential version."),
+  }),
+  async execute(params, _ctx) {
+    const plansDir = path.join(Instance.worktree, ".opencode/plans")
+    const archiveDir = path.join(plansDir, "archive")
+    await fs.mkdir(archiveDir, { recursive: true })
+
+    let version = params.version
+    if (!version) {
+      const existing = await fs.readdir(archiveDir).catch(() => [] as string[])
+      const nums = existing
+        .filter((d) => /^v\d+$/.test(d))
+        .map((d) => parseInt(d.slice(1), 10))
+      const next = nums.length === 0 ? 1 : Math.max(...nums) + 1
+      version = `v${next}`
+    }
+
+    const targetDir = path.join(archiveDir, version)
+    if (await Bun.file(targetDir).exists()) {
+      throw new Error(
+        `Archive ${version} already exists at ${targetDir}. ` +
+          `Pick a different version or remove the existing archive first.`,
+      )
+    }
+
+    await fs.mkdir(targetDir, { recursive: true })
+    const moved: string[] = []
+
+    const planPath = path.join(plansDir, "PLAN.md")
+    if (await Bun.file(planPath).exists()) {
+      await fs.rename(planPath, path.join(targetDir, "PLAN.md"))
+      moved.push("PLAN.md")
+    }
+
+    const storiesPath = path.join(plansDir, "stories")
+    if (await Bun.file(storiesPath).exists()) {
+      await fs.rename(storiesPath, path.join(targetDir, "stories"))
+      moved.push("stories/")
+    }
+
+    const auditPath = path.join(Instance.worktree, ".opencode/reports/audit-findings.md")
+    if (await Bun.file(auditPath).exists()) {
+      await fs.copyFile(auditPath, path.join(targetDir, "audit-findings.md"))
+      moved.push("audit-findings.md (copy)")
+    }
+
+    if (moved.length === 0) {
+      await fs.rmdir(targetDir)
+      const metadata: { version: string; archived: string[]; archive_dir?: string } = {
+        version,
+        archived: [],
+      }
+      return {
+        title: "Nothing to archive",
+        output: "No PLAN.md, no stories/, no audit-findings.md found in this project.",
+        metadata,
+      }
+    }
+
+    const metadata: { version: string; archived: string[]; archive_dir?: string } = {
+      version,
+      archived: moved,
+      archive_dir: `.opencode/plans/archive/${version}`,
+    }
+    return {
+      title: `Archived → ${version}`,
+      output:
+        `Archived to .opencode/plans/archive/${version}/:\n` +
+        moved.map((f) => `  - ${f}`).join("\n") +
+        `\n\nNext: write .opencode/plans/archive/${version}/ITERATION_NOTES.md summarizing ` +
+        `what shipped, audit verdict, deferred items, and pivot context.`,
+      metadata,
     }
   },
 })

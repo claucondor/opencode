@@ -441,6 +441,24 @@ The `## Output files` section lists ONLY actual files the agent produces. Each e
 
 If a story produces only directories and no files, write `not-applicable` in `## Output files` and rely on the `## Verification` command to validate directory existence.
 
+### Output files — entry format
+
+One path per bullet. The verifier tolerates plain paths, backtick-wrapped paths, and an optional trailing parenthetical annotation. All four forms below are equivalent and parse to the same file path.
+
+✅ Right — plain or annotated, parser tolerates all:
+```
+- cadence/contracts/X.cdc
+- `cadence/contracts/X.cdc`
+- `cadence/contracts/X.cdc` (updated with rarity field)
+- cadence/contracts/X.cdc (new contract)
+```
+
+❌ Wrong — multiple paths per bullet, or path embedded in prose:
+```
+- cadence/contracts/X.cdc and Y.cdc
+- See cadence/contracts/X.cdc for the contract
+```
+
 ## Verification
 
 Every story MUST include a `## Verification` section with:

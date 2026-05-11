@@ -18,6 +18,47 @@ async function getLastModel(sessionID: string) {
   return Provider.defaultModel()
 }
 
+/**
+ * Normalize a single `## Output files` bullet entry. The v2 planner emits
+ * richer formats than v1 — paths may be wrapped in markdown backticks and
+ * followed by a free-form parenthetical annotation. Examples:
+ *
+ *   - `cadence/contracts/X.cdc` (updated with rarity fields)
+ *   - `cadence/contracts/` (directory)
+ *   - cadence/contracts/X.cdc        (v1, plain)
+ *
+ * Steps (order matters):
+ *   1. Unwrap a leading backtick-quoted segment.
+ *   2. Detect (directory|dir|folder) annotation before stripping.
+ *   3. Strip ANY trailing parenthetical — annotations are free-form.
+ *   4. Treat trailing / or path.sep as a directory marker.
+ *
+ * Cadence/Flow paths never contain `(`, and the bullet grammar allows only
+ * one path per line, so the trailing-parenthetical regex is safe.
+ */
+function normalizeOutputPath(rawEntry: string): { cleaned: string; isDirectory: boolean } {
+  let s = rawEntry.trim()
+  // 1. Unwrap a leading backtick-quoted segment (keep any trailing annotation).
+  if (s.startsWith("`")) {
+    const closing = s.indexOf("`", 1)
+    if (closing > 0) {
+      s = (s.slice(1, closing) + s.slice(closing + 1)).trim()
+    }
+  }
+  // 2. Detect explicit directory annotation BEFORE stripping it.
+  const dirAnnotationRegex = /\s*\((?:directory|dir|folder)\)\s*$/i
+  const hasDirAnnotation = dirAnnotationRegex.test(s)
+  // 3. Strip ANY trailing parenthetical annotation.
+  s = s.replace(/\s*\([^)]*\)\s*$/, "").trim()
+  // 4. Detect trailing slash as directory marker.
+  const hasTrailingSlash = s.endsWith("/") || s.endsWith(path.sep)
+  const isDirectory = hasDirAnnotation || hasTrailingSlash
+  if (isDirectory) {
+    s = s.replace(/[/\\]+$/, "")
+  }
+  return { cleaned: s, isDirectory }
+}
+
 export const PlanExitTool = Tool.define("plan_exit", {
   description: EXIT_DESCRIPTION,
   parameters: z.object({
@@ -148,10 +189,7 @@ async function verifyOutputFilesExist(storyRelPath: string): Promise<string | nu
   const declaredPaths = await readOutputFiles(storyRelPath)
   if (declaredPaths.length === 0) return null
   for (const rel of declaredPaths) {
-    // Strip directory annotations: "cadence/x/ (directory)" -> "cadence/x/"
-    let cleaned = rel.replace(/\s*\((?:directory|dir|folder)\)\s*$/i, "").trim()
-    const isDirectory = cleaned.endsWith("/") || cleaned.endsWith(path.sep)
-    if (isDirectory) cleaned = cleaned.replace(/[/\\]+$/, "")
+    const { cleaned, isDirectory } = normalizeOutputPath(rel)
     const abs = path.isAbsolute(cleaned) ? cleaned : path.join(Instance.worktree, cleaned)
     if (isDirectory) {
       // Directory-as-output: only require existence (and that it IS a directory).
@@ -503,7 +541,9 @@ export const UpdatePlanTool = Tool.define("update_plan", {
         // functions. The verification command (`flow test`) cannot tell
         // these apart from real tests.
         const outputFiles = await readOutputFiles(storyRelPath)
-        const testFiles = outputFiles.filter((f) => f.endsWith("_test.cdc"))
+        const testFiles = outputFiles
+          .map((f) => normalizeOutputPath(f).cleaned)
+          .filter((p) => p.endsWith("_test.cdc"))
         for (const file of testFiles) {
           const filePath = path.join(Instance.worktree, file)
           const testFile = Bun.file(filePath)

@@ -99,7 +99,7 @@ Once state detection is complete (and the archive + ITERATION_NOTES.md are writt
 - Resources exist in exactly one place. You cannot copy them.
 - Every transfer requires the owner's explicit consent (capability or transaction signature).
 
-## Mandatory first action — brain_search before deciding
+## Mandatory pre-decision action — brain_search before deciding
 
 Before writing ANY line in `## Decided` about a test fixture, token model, deploy strategy, capability pattern, or storage layout, you MUST first call `brain_search` with the symptom or pattern. The brain has empirically validated patterns that override training-data instincts. Trigger keywords that REQUIRE a brain_search before proceeding:
 

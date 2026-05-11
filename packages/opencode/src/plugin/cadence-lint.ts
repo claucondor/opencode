@@ -13,7 +13,24 @@ const log = Log.create({ service: "plugin.cadence-lint" })
 
 const LINT_TOOLS = new Set(["edit", "write", "multiedit", "apply_patch"])
 const LINT_TIMEOUT_MS = 30_000
-const MAX_LINT_LINES = 50
+const MAX_ERRORS_SHOWN = 30
+
+// `flow cadence lint` emits three categories of output:
+//   - `semantic-error:` — real Cadence errors (missing label, undefined type,
+//     type mismatch). These MUST block the tool result.
+//   - `replacement-hint:` — style suggestions (e.g. string template).
+//   - `unnecessary-cast-hint:` / other `hint:` lines — style nits.
+//
+// Hints are non-blocking style advice. If we throw on them, the writer
+// agent's context fills with hint noise and it mistakes hints for fix
+// requests — flip-flopping signatures while real errors go unfixed.
+// Match `semantic-error:` line markers — `flow cadence lint` formats output as
+// `path:line:col: semantic-error: message`.
+const SEMANTIC_ERROR_RE = /\bsemantic-error:/
+// Match any hint variant: `hint:`, `replacement-hint:`, `unnecessary-cast-hint:`,
+// etc. Anchored to a word boundary or end-of-prefix so `semantic-error:` is not
+// matched as a hint (the literal token `hint` does not appear in it).
+const HINT_RE = /\b(?:[a-z-]+-hint|hint):/i
 
 /**
  * Pick the brain framework bundle for a Cadence file based on its path.
@@ -73,12 +90,51 @@ function cdcPathsFromBeforeArgs(tool: string, args: any): string[] {
   return paths
 }
 
-type LintResult =
+export type LintResult =
   | { kind: "passed"; message: string }
   | { kind: "failed"; message: string }
   | { kind: "skipped"; message: string }
   | { kind: "soft-error"; message: string }
   | { kind: "unavailable" }
+
+/**
+ * Pure classifier for `flow cadence lint` output.
+ *
+ * Splits the combined stdout/stderr into lines, counts `semantic-error:`
+ * lines separately from hint lines, and returns:
+ *   - `passed` when zero semantic errors (regardless of hint count or exit
+ *     code — `flow cadence lint` exits non-zero on hints too)
+ *   - `failed` with ONLY the semantic-error lines in the message, plus a
+ *     one-line summary of any suppressed hints
+ *
+ * Exported so the parsing logic can be unit-tested without spawning `flow`.
+ */
+export function classifyLintOutput(combined: string, _exitCode: number): LintResult {
+  const lines = combined.split("\n")
+  const semanticErrors = lines.filter((l) => SEMANTIC_ERROR_RE.test(l))
+  const hintCount = lines.filter((l) => HINT_RE.test(l) && !SEMANTIC_ERROR_RE.test(l)).length
+
+  if (semanticErrors.length === 0) {
+    const hintSuffix = hintCount > 0 ? ` (${hintCount} non-blocking style hint${hintCount === 1 ? "" : "s"})` : ""
+    return {
+      kind: "passed",
+      message: `\n--- Cadence lint: passed${hintSuffix} ---`,
+    }
+  }
+
+  const shown = semanticErrors.slice(0, MAX_ERRORS_SHOWN).join("\n")
+  const overflowSuffix =
+    semanticErrors.length > MAX_ERRORS_SHOWN
+      ? `\n... (${semanticErrors.length - MAX_ERRORS_SHOWN} more error${semanticErrors.length - MAX_ERRORS_SHOWN === 1 ? "" : "s"})`
+      : ""
+  const hintSuffix =
+    hintCount > 0 ? `\n\n(${hintCount} style hint${hintCount === 1 ? "" : "s"} suppressed — non-blocking)` : ""
+
+  return {
+    kind: "failed",
+    message: `\n\n--- Cadence lint diagnostic ---\n${shown}${overflowSuffix}${hintSuffix}`,
+  }
+}
 
 async function runCadenceLint(filePath: string): Promise<LintResult> {
   let proc: ReturnType<typeof Bun.spawn> | undefined
@@ -106,24 +162,7 @@ async function runCadenceLint(filePath: string): Promise<LintResult> {
     const combined = (stdoutText + stderrText).trim()
     const exitCode = proc.exitCode ?? 0
 
-    if (exitCode === 0) {
-      return {
-        kind: "passed",
-        message: "\n--- Cadence lint: passed (0 errors) ---",
-      }
-    }
-
-    // Lint reported errors — truncate to MAX_LINT_LINES
-    const lines = combined.split("\n")
-    const excerpt =
-      lines.length > MAX_LINT_LINES
-        ? lines.slice(0, MAX_LINT_LINES).join("\n") + `\n... (${lines.length - MAX_LINT_LINES} more lines)`
-        : combined
-
-    return {
-      kind: "failed",
-      message: `\n\n--- Cadence lint diagnostic ---\n${excerpt}`,
-    }
+    return classifyLintOutput(combined, exitCode)
   } catch (err: any) {
     // flow binary not available or spawn error — quiet warning
     const msg = err instanceof Error ? err.message : String(err)

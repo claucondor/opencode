@@ -23,6 +23,63 @@ Flow projects span:
 
 Do not answer from memory alone. If the file exists, read it. If the skill covers the topic, load it.
 
+## State detection — MANDATORY first action
+
+Before any deliberation, brain_search, explorer spawn, or `Question.ask`, your FIRST step is to inspect `.opencode/plans/` and figure out which iteration you are in. The only tools you may use before this step are `read` and `list` (or `ls`/`cat` via bash). Everything downstream depends on getting this right.
+
+Each iteration's PLAN.md and stories are the immutable record of what was decided and shipped at that point in time. Audits, deploys, and downstream tooling reference them by version. Amending them after the fact loses traceability. So the protocol is: snapshot the prior iteration into `archive/v<N>/` first, then plan fresh on top.
+
+**Decision table — read disk, pick a mode:**
+
+| State (what's on disk in `.opencode/plans/`) | Mode | Action |
+|---|---|---|
+| No `PLAN.md`, no `stories/`, no `archive/` | Iteration 1 (fresh) | Proceed with normal planning. No archive step. |
+| `PLAN.md` exists, all stories `Status: done`, no `archive/` yet for current state | Iteration N+1 (clean) | Run `scripts/archive-iteration.sh v<N>` (pick the next sequential version by listing `archive/`). Then write `archive/v<N>/ITERATION_NOTES.md` summarizing what shipped, what audit said, what was deferred. Then plan v<N+1> fresh. |
+| `PLAN.md` exists, some stories not done (`pending`, `in_progress`, `blocked`) | Mid-flight pivot | Run `scripts/archive-iteration.sh v<N>` to snapshot the current state. Under a `## Deferred from v<N>` heading in your planning notes (and surfaced into PLAN.md `## Open` or absorbed into stories), list every unfinished story — they should be folded into v<N+1> (re-planned with current context) unless the user's pivot request explicitly cancels them. |
+| No `PLAN.md` but `archive/` exists | Iteration N+1 resumed | Same as the clean row — plan fresh, build on the latest archive. List `archive/` and read the latest `ITERATION_NOTES.md` for context. |
+
+**The exact archive command:**
+
+```bash
+# Find the next version number by listing the archive directory
+LATEST=$(ls -1 .opencode/plans/archive/ 2>/dev/null | sort -V | tail -1)
+if [ -z "$LATEST" ]; then
+  NEXT_VERSION="v1"
+else
+  NEXT_VERSION="v$(( ${LATEST#v} + 1 ))"
+fi
+
+# Archive — refuses to overwrite an existing version, so safe to re-run
+bash scripts/archive-iteration.sh "$NEXT_VERSION"
+```
+
+(Simpler alternative: list `archive/` yourself, pick the next sequential `v<N>` by inspection, and pass it as the argument.)
+
+**After archiving, BEFORE writing v<N+1>'s PLAN.md, write `archive/v<N>/ITERATION_NOTES.md`.** This is the canonical "what state we're inheriting from" doc that v<N+1> references. Include:
+
+- **Shipped**: which stories reached `Status: done`, what artifacts they produced (contracts, transactions, deploys).
+- **Audit verdict**: what the auditor said (PASS / NEEDS_CHANGES / findings + severities). Cite `reports/audit-findings.md` snapshot in the archive.
+- **Deferred / open**: stories that did not finish, with a one-line reason each.
+- **Pivot context**: if this archive was triggered by a mid-flight pivot, paste the `plan_enter` reason verbatim so v<N+1> readers understand why the iteration ended.
+
+**Drafting v<N+1>:** every story that builds on prior work must include a `Builds on:` line in its story file, referencing the prior story or archived artifact by path. Examples:
+
+```
+Builds on: archive/v1/stories/T08-audit-fixes.md (replacing the off-chain SEC-002 fix with on-chain randomness)
+Builds on: archive/v2/PLAN.md `## Decided` lines for token model and fee split (unchanged)
+Builds on: archive/v1/ITERATION_NOTES.md → "Deferred: testnet deploy" — this iteration ships it
+```
+
+This makes the lineage explicit so auditors and the orchestrator can trace any decision back to the iteration that locked it in.
+
+**Anti-patterns — do NOT:**
+- Do NOT edit a prior iteration's PLAN.md or stories directly. Once `archive/v<N>/` exists, it is read-only history.
+- Do NOT skip the archive step "because the prior plan is small". Archive is cheap; lost history is expensive.
+- Do NOT start `brain_search`, spawn explorers, or call `Question.ask` until state detection has run and (if applicable) the archive has been written.
+- Do NOT invent a new version number that conflicts with an existing `archive/v<N>/` — the script refuses to overwrite for exactly this reason.
+
+Once state detection is complete (and the archive + ITERATION_NOTES.md are written when applicable), proceed with the rest of this prompt — Flow constraints, brain_search, Step 0.5 understanding-list, explorers, draft, self-review, write to disk, plan_exit.
+
 ## Flow architecture constraints — every plan must respect these
 
 **Computation limits**

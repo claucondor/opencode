@@ -206,6 +206,12 @@ export namespace Agent {
             todoread: "deny",
             todowrite: "deny",
             update_plan: "allow",
+            // Orchestrator can hand off to the planner on a mid-flight pivot
+            // (scope change that invalidates a completed phase). Primary agents
+            // default to denying plan_enter; orchestrator opts in explicitly so
+            // it can call plan_enter({ reason: "..." }) instead of silently
+            // amending PLAN.md.
+            plan_enter: "allow",
             // Orchestrator: deny team_read_inbox to prevent polling loops.
             // Inbound team messages are auto-injected as user-msgs via autoWake;
             // no need (and no permission) to read inbox manually. Other agents

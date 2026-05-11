@@ -592,8 +592,20 @@ export const UpdatePlanTool = Tool.define("update_plan", {
 
 export const PlanEnterTool = Tool.define("plan_enter", {
   description: ENTER_DESCRIPTION,
-  parameters: z.object({}),
-  async execute(_params, ctx) {
+  parameters: z.object({
+    reason: z
+      .string()
+      .max(500)
+      .optional()
+      .describe(
+        "Optional context to convey to the planner. Use this when the caller (typically the orchestrator " +
+          "detecting a mid-flight pivot) needs the planner to see why the switch is happening — e.g. a scope " +
+          "change that invalidates a completed phase, a new feature outside PLAN.md's `## Decided`, or a redo " +
+          "request on already-done work. Keep it to one or two sentences (max 500 chars) summarizing the new " +
+          "scope and current run state. Omit for normal user-initiated plan entry.",
+      ),
+  }),
+  async execute(params, ctx) {
     const session = await Session.get(ctx.sessionID)
     const plan = path.relative(Instance.worktree, Session.plan(session))
 
@@ -619,6 +631,11 @@ export const PlanEnterTool = Tool.define("plan_enter", {
 
     const model = await getLastModel(ctx.sessionID)
 
+    const reason = params.reason?.trim()
+    const text = reason
+      ? `User has requested to enter plan mode for a specific reason:\n\n${reason}\n\nSwitch to plan mode and begin planning, taking the above reason into account when designing the plan.`
+      : "User has requested to enter plan mode. Switch to plan mode and begin planning."
+
     const userMsg: MessageV2.User = {
       id: Identifier.ascending("message"),
       sessionID: ctx.sessionID,
@@ -635,7 +652,7 @@ export const PlanEnterTool = Tool.define("plan_enter", {
       messageID: userMsg.id,
       sessionID: ctx.sessionID,
       type: "text",
-      text: "User has requested to enter plan mode. Switch to plan mode and begin planning.",
+      text,
       synthetic: true,
     } satisfies MessageV2.TextPart)
 

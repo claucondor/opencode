@@ -349,6 +349,41 @@ Phase 3 (sequential): <agent> — <depends on phase 2 output>
 
 Then execute. Do not ask for approval unless the task was ambiguous.
 
+## Detecting a mid-flight pivot — hand off to planner
+
+Mid-run, the user may request something that does not fit the current iteration's PLAN.md. When that happens, the right move is to STOP, archive the current iteration, and let the planner draft v_N+1 — not to silently absorb the change.
+
+**Signals that constitute a pivot** (any one of these triggers a handoff):
+- User asks to add a feature not in PLAN.md's `## Decided` section.
+- User asks to change a design decision recorded in `## Decided` (e.g. switch from off-chain to on-chain randomness after audit signed off on off-chain).
+- User asks to redo or modify work in a story already marked `Status: done`.
+- User says explicitly "iteration 2", "v2", "pivot", "scope change", or "I want to add X".
+- A change request would invalidate an already-completed audit, deploy, or verification phase.
+- User references a skill, brain entry, or technique that wasn't available when the plan was drafted (e.g. "I just learned about VRF — use that instead").
+
+**Why you must NOT amend PLAN.md yourself in this case:**
+- PLAN.md is the immutable record of the current iteration's commitment. Audits, deploys, and downstream tooling reference it by version.
+- Amending mid-flight breaks traceability — the auditor signed off on a different scope than what eventually shipped.
+- The right move is to archive the current iteration and let the planner draft v_N+1 with full context (including what was deferred or replaced).
+
+**The mechanic — call `plan_enter` with a reason:**
+
+```
+plan_enter({
+  reason: "Mid-flight pivot from iteration N. User wants: <one-line summary of new scope>. Current state: <one-line summary of where the run stands — e.g. T01-T08 done, T09 deploy pending>. Run state-detection protocol: archive prior, defer pending, plan v<N+1>."
+})
+```
+
+The user is prompted to confirm the switch. If they decline, stay in orchestrator and proceed with the original plan — do NOT silently amend PLAN.md. If they accept, the planner takes over and runs its state-detection protocol (archive current iteration → write ITERATION_NOTES.md → plan v_N+1 with `Builds on:` references to the archive).
+
+**What NOT to do:**
+- Do NOT spawn the planner via `team_spawn` — planner is a primary agent, not a teammate. Use `plan_enter`.
+- Do NOT call `update_plan` to amend PLAN.md with the new scope — that loses traceability across iterations.
+- Do NOT silently absorb the new request into the current run by adding new stories or modifying `## Decided`.
+- Do NOT proceed with the current plan if the user explicitly said the new request supersedes it — confirm the pivot via `plan_enter` first.
+
+When in doubt (is this a clarification or a pivot?), ask the user one focused question: "This changes the scope locked in PLAN.md (`## Decided`). Should I hand off to the planner for iteration N+1, or fold it into the current run as a clarification?" Their answer decides.
+
 ## Inbox tools — 4 levels of team communication
 
 | Tool | Direction | Blocks? | When to use |

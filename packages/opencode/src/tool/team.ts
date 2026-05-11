@@ -14,6 +14,9 @@ import { Instance } from "../project/instance"
 import { Bus } from "../bus"
 import { TeamEvent, WakeSubscription as WakeSubscriptionSchema } from "../team/events"
 import { Global } from "../global"
+import { Log } from "../util/log"
+
+const teamToolLog = Log.create({ service: "team-tool" })
 
 // ---------------------------------------------------------------------------
 // Gate 1 — Handoff Block format validation
@@ -867,6 +870,120 @@ export const TeamApprovePlanTool = Tool.define("team_approve_plan", {
         output: `Rejected "${params.name}"'s plan. They remain in read-only mode and should revise.`,
         metadata: { approved: false },
       }
+    }
+  },
+})
+
+/**
+ * Grant a teammate edit/write access on specific file paths in-flight.
+ *
+ * Closes the gap between the cross-boundary edit protocol prompt and runtime
+ * enforcement. PermissionNext evaluation merges agent.permission with the
+ * per-session session.permission ruleset (session/prompt.ts), and appending
+ * an allow-rule to session.permission takes effect on the very next tool call.
+ * No re-spawn, no context loss.
+ *
+ * Lead-only. Looks up the teammate's session in the same team, appends
+ * edit/write/multiedit allow rules for each requested path, persists via
+ * Session.update, and sends a [GRANTED-PROCEED] notification to the
+ * teammate via team_message.
+ */
+export const TeamGrantEditTool = Tool.define("team_grant_edit", {
+  description:
+    "Grant a teammate in your team edit/write access on specific file paths, in-flight. " +
+    "Use this to honor a [NEED-FILE] cross-boundary request from a teammate when the path " +
+    "is not in their story's ## Owns or ## Extends. The granted rules append to the " +
+    "teammate's session permission set — they take effect on the next tool call, no re-spawn. " +
+    "Only the team lead can grant. Logs the grant for audit traceability.",
+  parameters: z.object({
+    teammate: z.string().describe("The teammate's name slot (e.g. 'writer', 'tester')."),
+    paths: z
+      .array(z.string())
+      .min(1)
+      .describe("File paths or glob patterns to grant edit access on."),
+    reason: z
+      .string()
+      .max(200)
+      .optional()
+      .describe("Short justification — why this grant is appropriate. Surfaces in logs."),
+  }),
+  async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+    // 1. Verify caller is a lead.
+    const callerInfo = await Team.findBySession(ctx.sessionID)
+    if (!callerInfo || callerInfo.role !== "lead") {
+      return {
+        title: "Error",
+        output: "Only the team lead can call team_grant_edit.",
+        metadata: {},
+      }
+    }
+
+    // 2. Look up the teammate's session by name in this team.
+    const team = callerInfo.team
+    const member = team.members.find((m) => m.name === params.teammate)
+    if (!member) {
+      return {
+        title: "Error",
+        output:
+          `Teammate "${params.teammate}" not found in team "${team.name}". ` +
+          `Members: ${team.members.map((m) => m.name).join(", ") || "(none)"}.`,
+        metadata: {},
+      }
+    }
+
+    // 3. Append allow rules to the teammate's session permission.
+    const newRules: Array<{ permission: string; pattern: string; action: "allow" }> = []
+    for (const p of params.paths) {
+      for (const perm of ["edit", "write", "multiedit"]) {
+        newRules.push({ permission: perm, pattern: p, action: "allow" })
+      }
+    }
+
+    try {
+      await Session.update(member.sessionID, (draft) => {
+        const existing = draft.permission ?? []
+        draft.permission = [...existing, ...newRules]
+      })
+    } catch (err) {
+      return {
+        title: "Error",
+        output:
+          `Failed to update teammate "${params.teammate}" session permission: ` +
+          `${err instanceof Error ? err.message : String(err)}.`,
+        metadata: {},
+      }
+    }
+
+    // 4. Send a [GRANTED-PROCEED] team_message to the teammate.
+    const grantedPaths = params.paths.map((p) => `\`${p}\``).join(", ")
+    const reasonSuffix = params.reason ? ` Reason: ${params.reason}` : ""
+    await TeamMessaging.send({
+      teamName: team.name,
+      from: "lead",
+      to: params.teammate,
+      text:
+        `[GRANTED-PROCEED] You now have edit/write access to: ${grantedPaths}.${reasonSuffix}\n\n` +
+        `Apply your changes and continue.`,
+    })
+
+    teamToolLog.info("cross-boundary grant", {
+      team: team.name,
+      lead: ctx.sessionID,
+      teammate: params.teammate,
+      paths: params.paths,
+      reason: params.reason ?? null,
+    })
+
+    return {
+      title: `Granted edit access to ${params.teammate}`,
+      output:
+        `${params.teammate} can now edit: ${params.paths.join(", ")}.\n` +
+        `Notification sent. Permission takes effect on their next tool call.`,
+      metadata: {
+        teammate: params.teammate,
+        paths: params.paths,
+        reason: params.reason ?? null,
+      },
     }
   },
 })

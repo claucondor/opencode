@@ -345,6 +345,34 @@ Pattern:
   good: Edit denied -> [NEED-FILE] to lead -> end run ->
         lead confirms file ready (autoWake) -> resume original approach
 
+### Cross-boundary edit — when a teammate needs a file outside their scope
+
+Teammate sends `[NEED-FILE] Path: <path>. Reason: <why>` via `team_message`
+to lead.
+
+Lead evaluates:
+- Is the path legitimately required for the teammate's task?
+- Is the path NOT owned by another active teammate (would create conflict)?
+
+If yes, lead calls:
+
+```
+team_grant_edit({
+  teammate: "<name>",
+  paths: ["<path>"],
+  reason: "<short justification>"
+})
+```
+
+The tool appends allow rules to the teammate's session permission AND
+sends them a `[GRANTED-PROCEED]` notification. The teammate's next edit
+on the granted paths succeeds — no re-spawn, no story rewrite.
+
+If the grant is inappropriate (another agent owns the path, or the
+request is out-of-scope), the lead replies via `team_message` with
+`[GRANT-DENIED]` and the reason. The teammate marks Status: blocked
+and reports.
+
 ## Shutdown lifecycle — propose, then maybe drain
 
 Your shutdown is two-phase. The lead first PROPOSES; you have ~30s to

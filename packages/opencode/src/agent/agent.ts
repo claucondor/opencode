@@ -106,6 +106,9 @@ export namespace Agent {
           PermissionNext.fromConfig({
             question: "allow",
             plan_enter: "allow",
+            // build can act as a lead when manually run in team mode; allow
+            // grants so the user can honour [NEED-FILE] requests in-flight.
+            team_grant_edit: "allow",
           }),
           user,
         ),
@@ -233,6 +236,10 @@ export namespace Agent {
             // no need (and no permission) to read inbox manually. Other agents
             // keep this tool for legitimate in-loop peek scenarios.
             team_read_inbox: "deny",
+            // Cross-boundary edit grant — lead only. Lets the orchestrator
+            // honour a teammate's [NEED-FILE] request without re-spawning
+            // by appending allow-rules to the teammate's session permission.
+            team_grant_edit: "allow",
             // Per-target team_spawn allowlist — only the Flow specialists the
             // orchestrator coordinates. Mirrors TaskTool's `task` permission
             // gating, evaluated in TeamSpawnTool.execute(). Other agent types

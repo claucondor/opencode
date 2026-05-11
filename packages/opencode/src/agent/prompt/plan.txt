@@ -405,7 +405,14 @@ Write one story file per task. Use this exact format:
 - [ ] <granular subtask the agent will perform>
 - [ ] <next subtask>
 
-## Output files
+## Owns
+- <files this agent primarily creates / freely edits>
+
+## Extends
+- <files this agent ADDS to but does not own — e.g. test file already owned by tester>
+
+## Reads
+- <files this agent only reads (informational; read is allowed by default)>
 
 ## Verification
 Command: <executable bash one-liner — must exit 0 to pass>
@@ -423,29 +430,70 @@ If the task is not currently blocked, write `—` under `## Blocked by` instead 
 
 Checklist granularity: **3-7 items** per story. Each item must be small enough that the agent can mark it `[x]` within one tool-call cycle (one file written, one command run, one decision made — not a whole phase).
 
-`Status: pending` and empty `## Output files` / `## Notes` initially — the assigned agent fills these in as it works.
+`Status: pending` and empty `## Owns` / `## Extends` / `## Notes` initially — the assigned agent fills these in as it works.
 
-### Output files — files only, not directories
+## Output files — Owns / Extends / Reads
 
-The `## Output files` section lists ONLY actual files the agent produces. Each entry is a path to a file the verifier can check for non-empty content (`flow.json`, `cadence/contracts/X.cdc`, `.opencode/TEAM_WORKSPACE.md`, etc.).
+Every story declares its file footprint in THREE sections. This is how the spawn-time permission system decides what each teammate can write.
 
-❌ DO NOT list directories as Output files. They are containers, not artifacts.
-   Wrong:
-   ```
-   ## Output files
-   - cadence/contracts/ (directory)
-   - cadence/transactions/ (directory)
-   ```
+```
+## Owns
+- <files this agent primarily creates / freely edits>
 
-✅ For workspace-setup tasks where directories must exist but no files inside them yet (those come in later stories), list ONLY the real files produced (e.g. `flow.json`, `.opencode/TEAM_WORKSPACE.md`). The Verification command can still check directory existence with `[ -d cadence/contracts ]`. The `## Output files` section is for the verifier's non-empty-file check.
+## Extends
+- <files the agent ADDS to but does not own>
 
-If a story produces only directories and no files, write `not-applicable` in `## Output files` and rely on the `## Verification` command to validate directory existence.
+## Reads
+- <files the agent only reads (informational)>
+```
 
-### Output files — entry format
+**Semantics:**
 
-One path per bullet. The verifier tolerates plain paths, backtick-wrapped paths, and an optional trailing parenthetical annotation. All four forms below are equivalent and parse to the same file path.
+- **Owns** — single primary writer. The agent has free edit/write/multiedit on these paths.
+- **Extends** — the agent can add content to a file that another agent owns. Identical edit/write permission today (a future phase may add section-level boundaries). Use Extends when the file already has another owner from an earlier story — e.g. a contract writer adds a `Test.deployContract` line to a test file owned by the test-architect.
+- **Reads** — informational only. Read is allowed by default; declaring Reads makes dependency relationships explicit so the planner and humans can see which files each story depends on.
 
-✅ Right — plain or annotated, parser tolerates all:
+**Decision tree for every file you list in a story:**
+
+1. Is this story the FIRST to create the file? → `## Owns`
+2. Does another story already create / own the file, but this story needs to add content? → `## Extends`
+3. Is this story only reading the file (e.g. to look up an address, copy an interface, validate a value)? → `## Reads`
+
+**Convention defaults** (apply these unless an override is required):
+
+| File pattern | Default ownership |
+|---|---|
+| `cadence/contracts/*.cdc` | Owns = original writer; Extends = audit-fix writer |
+| `cadence/transactions/*.cdc` | Owns = original writer; Extends = audit-fix if applicable |
+| `cadence/scripts/*.cdc` | Owns = original writer |
+| `cadence/tests/*_test.cdc` | Owns = first writer to create it; Extends = anyone adding tests |
+| `flow.json` | Owns = workspace-setup; Extends = any writer that registers a contract |
+| `.opencode/plans/PLAN.md` | Owns = planner; Extends = orchestrator (update_plan) |
+| `.opencode/plans/stories/T*.md` | Owns = assigned agent |
+| `.opencode/reports/*.md` | Owns = author |
+
+**Right vs Wrong:**
+
+✅ Right — split a multi-contributor file into Owns + Extends:
+```markdown
+## Owns
+- cadence/contracts/RateLimitVault.cdc
+## Extends
+- cadence/tests/rate_limit_vault_test.cdc
+```
+
+❌ Wrong — putting a file that another agent already owns into Owns:
+```markdown
+## Owns
+- cadence/contracts/RateLimitVault.cdc
+- cadence/tests/rate_limit_vault_test.cdc   # ← wrong: test_architect or earlier writer Owns this file
+```
+
+### Entry format
+
+One path per bullet. The parser tolerates plain paths, backtick-wrapped paths, and an optional trailing parenthetical annotation. All four forms below parse to the same file path.
+
+✅ Right — plain or annotated:
 ```
 - cadence/contracts/X.cdc
 - `cadence/contracts/X.cdc`
@@ -458,6 +506,25 @@ One path per bullet. The verifier tolerates plain paths, backtick-wrapped paths,
 - cadence/contracts/X.cdc and Y.cdc
 - See cadence/contracts/X.cdc for the contract
 ```
+
+### Files only, not directories
+
+Owns / Extends list ONLY actual files. Directories are containers, not artifacts. The verifier checks each Owns/Extends entry for non-empty content (`flow.json`, `cadence/contracts/X.cdc`, `.opencode/TEAM_WORKSPACE.md`, etc.).
+
+❌ DO NOT list directories. Wrong:
+```
+## Owns
+- cadence/contracts/ (directory)
+- cadence/transactions/ (directory)
+```
+
+✅ For workspace-setup tasks where directories must exist but contain no files yet (those come in later stories), list ONLY the real files produced (e.g. `flow.json`, `.opencode/TEAM_WORKSPACE.md`). The Verification command can still check directory existence with `[ -d cadence/contracts ]`.
+
+If a story produces only directories and no files, write `not-applicable` in `## Owns` and rely on the `## Verification` command.
+
+### Backward compatibility
+
+Stories written before the Owns/Extends/Reads schema use a single `## Output files` section. The spawn-time parser still accepts this form and treats every entry as Owns. Both formats are valid today — new stories should use the three-section schema; existing stories under `archive/` continue to work unchanged.
 
 ## Verification
 

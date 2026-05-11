@@ -82,16 +82,19 @@ function parseStoryHeader(content: string): Record<string, string> {
 }
 
 /**
- * Parse the `## Output files` section. Each non-empty bullet line that looks
- * like a path is returned. Lines containing "(none)" or "—" are skipped.
+ * Parse bullets under a single H2 heading. Each non-empty bullet line that
+ * looks like a path is returned. Lines containing "(none)", "—", or
+ * "not-applicable" are skipped. Strips leading bullet, backtick-quoting, and
+ * trailing parenthetical annotations.
  */
-function parseOutputFiles(content: string): string[] {
+function parseHeadingSection(content: string, heading: string): string[] {
   const lines = content.split("\n")
   let inSection = false
   const out: string[] = []
+  const headingRe = new RegExp(`^##\\s+${heading}\\b`, "i")
   for (const raw of lines) {
     const line = raw.trim()
-    if (/^##\s+Output files\b/i.test(line)) {
+    if (headingRe.test(line)) {
       inSection = true
       continue
     }
@@ -100,17 +103,68 @@ function parseOutputFiles(content: string): string[] {
       break
     }
     if (!inSection) continue
-    if (line === "" || line === "—" || line === "-" || /\(none\)/i.test(line)) continue
+    if (line === "" || line === "—" || line === "-" || /\(none\)/i.test(line) || /^not-applicable$/i.test(line))
+      continue
     // strip leading bullet
-    const cleaned = line.replace(/^[-*]\s+/, "").trim()
+    let cleaned = line.replace(/^[-*]\s+/, "").trim()
     if (cleaned === "") continue
-    // strip backticks if present
-    const unquoted = cleaned.replace(/^`(.+)`$/, "$1").trim()
+    // unwrap a leading backtick-quoted segment (keep any trailing annotation)
+    if (cleaned.startsWith("`")) {
+      const closing = cleaned.indexOf("`", 1)
+      if (closing > 0) cleaned = (cleaned.slice(1, closing) + cleaned.slice(closing + 1)).trim()
+    }
+    // strip trailing parenthetical annotation
+    cleaned = cleaned.replace(/\s*\([^)]*\)\s*$/, "").trim()
+    // remove any remaining backticks
+    cleaned = cleaned.replace(/`/g, "").trim()
+    if (cleaned === "") continue
     // ignore lines that look like prose (contain whitespace and no slash/extension)
-    if (!unquoted.includes("/") && !/\.[a-zA-Z]+$/.test(unquoted)) continue
-    out.push(unquoted)
+    const first = cleaned.split(/\s+/)[0]
+    if (!first) continue
+    if (!first.includes("/") && !/\.[a-zA-Z]+$/.test(first)) continue
+    out.push(first)
   }
   return out
+}
+
+/**
+ * Return every declared file path in a story, regardless of section. Accepts
+ * both the new three-section schema (`## Owns` / `## Extends` / `## Reads`,
+ * with Reads excluded — read is allowed by default and Reads is informational)
+ * and the legacy single `## Output files` section (all paths treated as owned).
+ *
+ * For the DONE gate's lint check we want every writable .cdc file the story
+ * produced, so we combine Owns + Extends.
+ */
+function parseOutputFiles(content: string): string[] {
+  const owns = parseHeadingSection(content, "Owns")
+  const extendsList = parseHeadingSection(content, "Extends")
+  if (owns.length > 0 || extendsList.length > 0) {
+    const seen = new Set<string>()
+    const merged: string[] = []
+    for (const p of [...owns, ...extendsList]) {
+      if (seen.has(p)) continue
+      seen.add(p)
+      merged.push(p)
+    }
+    return merged
+  }
+  // Legacy fallback: single `## Output files` section, every entry treated as Owns.
+  return parseHeadingSection(content, "Output files")
+}
+
+/**
+ * Check whether a story declares any file footprint at all (either format).
+ * Used by the field validator to surface a clear error when neither the new
+ * Owns/Extends/Reads schema nor the legacy Output files section is present.
+ */
+function hasFileDeclarationSection(content: string): boolean {
+  return (
+    /^##\s+Owns\b/im.test(content) ||
+    /^##\s+Extends\b/im.test(content) ||
+    /^##\s+Reads\b/im.test(content) ||
+    /^##\s+Output files\b/im.test(content)
+  )
 }
 
 async function readPrevStatus(filePath: string): Promise<string | null> {
@@ -165,6 +219,16 @@ function validateStoryFields(filePath: string, content: string): string[] {
     if (!currently || currently === "" || currently === "—" || currently === "-") {
       warnings.push(`Currently: is empty or placeholder — must describe current activity when Status is in_progress`)
     }
+  }
+
+  // File-declaration section: every story must declare its file footprint via
+  // either the new three-section schema (## Owns / ## Extends / ## Reads) or
+  // the legacy ## Output files section. Stories with no declared files cannot
+  // be permission-gated and the DONE gate has nothing to lint.
+  if (!hasFileDeclarationSection(content)) {
+    warnings.push(
+      "Story must declare files via `## Owns`, `## Extends`, `## Reads`, or legacy `## Output files`.",
+    )
   }
 
   return warnings

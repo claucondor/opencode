@@ -62,33 +62,129 @@ function extractStoryPath(prompt: string): string | undefined {
 }
 
 /**
- * Read the `## Output files` bullet list from a story file.
- * Returns relative paths (as written), with leading `- ` and inline backticks stripped.
- * Returns an empty array if the section is missing, empty, or unreadable.
+ * Normalize a single ownership bullet entry. Mirrors the logic in
+ * `tool/plan.ts#normalizeOutputPath` — strips backticks and trailing
+ * parenthetical annotations, drops anything after the first whitespace.
+ *
+ * Returns the cleaned path, or `""` if the entry is empty or unparseable.
  */
-async function parseOutputFiles(storyRelPath: string): Promise<string[]> {
+function normalizeOwnershipEntry(rawLine: string): string {
+  let s = rawLine.trim()
+  if (!s) return ""
+  // Strip leading bullet
+  s = s.replace(/^[-*]\s*/, "").trim()
+  if (!s) return ""
+  // Unwrap a leading backtick-quoted segment
+  if (s.startsWith("`")) {
+    const closing = s.indexOf("`", 1)
+    if (closing > 0) {
+      s = (s.slice(1, closing) + s.slice(closing + 1)).trim()
+    }
+  }
+  // Strip trailing parenthetical annotation
+  s = s.replace(/\s*\([^)]*\)\s*$/, "").trim()
+  // Remove any remaining backticks
+  s = s.replace(/`/g, "").trim()
+  if (!s) return ""
+  // Drop inline prose after first whitespace if any remains
+  const first = s.split(/\s+/)[0]
+  return first ?? ""
+}
+
+/**
+ * Three-section file ownership for a story.
+ *
+ * - `owns`   — primary writer, free to edit/write
+ * - `extends` — agent can add content (same edit/write permission today; future
+ *              enforcement may add boundaries)
+ * - `reads`  — informational; read is allowed by default
+ */
+export type StoryOwnership = {
+  owns: string[]
+  extends: string[]
+  reads: string[]
+}
+
+/**
+ * Parse `## Owns` / `## Extends` / `## Reads` sections from a story body.
+ *
+ * Backward compatible: if none of those headings exist, falls back to
+ * `## Output files` and treats every declared path as `owns` (v1 semantics).
+ *
+ * Deduplication: if a path appears in multiple sections, highest privilege
+ * wins — Owns > Extends > Reads.
+ *
+ * Returns `{ owns: [], extends: [], reads: [] }` when no sections of any kind
+ * are present (no restrictions added by the caller).
+ */
+export function parseStoryFileOwnership(storyContent: string): StoryOwnership {
+  function collectSection(heading: string): string[] {
+    const re = new RegExp(`##\\s+${heading}\\s*\\n([\\s\\S]*?)(?=\\n##\\s+|\\n#\\s+|$)`, "i")
+    const m = storyContent.match(re)
+    if (!m || !m[1]) return []
+    const out: string[] = []
+    for (const rawLine of m[1].split("\n")) {
+      const line = rawLine.trim()
+      if (!line) continue
+      if (!line.startsWith("-") && !line.startsWith("*")) continue
+      const cleaned = normalizeOwnershipEntry(line)
+      if (!cleaned) continue
+      // Skip non-path placeholder entries
+      if (cleaned === "—" || cleaned === "-" || /^not-applicable$/i.test(cleaned)) continue
+      out.push(cleaned)
+    }
+    return out
+  }
+
+  const ownsRaw = collectSection("Owns")
+  const extendsRaw = collectSection("Extends")
+  const readsRaw = collectSection("Reads")
+
+  const hasNewSchema = ownsRaw.length > 0 || extendsRaw.length > 0 || readsRaw.length > 0
+
+  if (!hasNewSchema) {
+    // Fallback to legacy `## Output files` — treat every entry as Owns.
+    const legacy = collectSection("Output files")
+    if (legacy.length === 0) return { owns: [], extends: [], reads: [] }
+    return { owns: dedupe(legacy), extends: [], reads: [] }
+  }
+
+  // Highest privilege wins: Owns > Extends > Reads
+  const ownsSet = new Set(ownsRaw)
+  const extendsSet = new Set(extendsRaw.filter((p) => !ownsSet.has(p)))
+  const readsSet = new Set(readsRaw.filter((p) => !ownsSet.has(p) && !extendsSet.has(p)))
+
+  return {
+    owns: [...ownsSet],
+    extends: [...extendsSet],
+    reads: [...readsSet],
+  }
+}
+
+function dedupe(arr: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const x of arr) {
+    if (seen.has(x)) continue
+    seen.add(x)
+    out.push(x)
+  }
+  return out
+}
+
+/**
+ * Read a story file from disk and return its parsed ownership sections.
+ * Returns empty sections when the file does not exist or cannot be read.
+ */
+async function readStoryOwnership(storyRelPath: string): Promise<StoryOwnership> {
   try {
     const abs = path.isAbsolute(storyRelPath) ? storyRelPath : path.join(Instance.worktree, storyRelPath)
     const file = Bun.file(abs)
-    if (!(await file.exists())) return []
+    if (!(await file.exists())) return { owns: [], extends: [], reads: [] }
     const content = await file.text()
-    const sectionMatch = content.match(/##\s+Output files\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
-    if (!sectionMatch) return []
-    const body = sectionMatch[1]
-    const paths: string[] = []
-    for (const rawLine of body.split("\n")) {
-      const line = rawLine.trim()
-      if (!line) continue
-      if (!line.startsWith("-")) continue
-      const stripped = line.replace(/^-\s*/, "").replace(/`/g, "").trim()
-      if (!stripped) continue
-      // Drop inline notes after first whitespace if present.
-      const candidate = stripped.split(/\s+/)[0]
-      if (candidate) paths.push(candidate)
-    }
-    return paths
+    return parseStoryFileOwnership(content)
   } catch {
-    return []
+    return { owns: [], extends: [], reads: [] }
   }
 }
 
@@ -98,15 +194,20 @@ async function parseOutputFiles(storyRelPath: string): Promise<string[]> {
  * `findLast` in PermissionNext.evaluate returns the allow rule for matching paths,
  * and the disabled() check (which only strips when the LAST rule is `*`+deny) is
  * not triggered because the allow rules come last.
+ *
+ * Both `owns` and `extends` get edit/write/multiedit allow — semantically
+ * different in the planning vocabulary, but currently identical at the
+ * permission layer. `reads` is informational (read is allowed by default).
  */
-function buildOutputFilesPermissionRules(
-  outputFiles: string[],
+function buildOwnershipPermissionRules(
+  ownership: StoryOwnership,
 ): Array<{ permission: string; pattern: string; action: "deny" | "allow" }> {
-  if (outputFiles.length === 0) return []
+  const writable = [...ownership.owns, ...ownership.extends]
+  if (writable.length === 0) return []
   const rules: Array<{ permission: string; pattern: string; action: "deny" | "allow" }> = []
   for (const tool of FILE_MUTATION_TOOLS) {
     rules.push({ permission: tool, pattern: "*", action: "deny" })
-    for (const f of outputFiles) {
+    for (const f of writable) {
       rules.push({ permission: tool, pattern: f, action: "allow" })
     }
   }
@@ -130,7 +231,8 @@ export async function auditMemberFiles(input: {
   try {
     const storyPath = extractStoryPath(input.prompt)
     if (!storyPath) return
-    const declared = await parseOutputFiles(storyPath)
+    const ownership = await readStoryOwnership(storyPath)
+    const declared = [...ownership.owns, ...ownership.extends]
     if (declared.length === 0) return
     const declaredSet = new Set(declared.map((p) => p.replace(/^\.\//, "")))
 
@@ -752,20 +854,28 @@ export namespace Team {
       )
     }
 
-    // Single-writer permission system: parse the teammate's story file and restrict
-    // file-mutation tools to the declared `## Output files` paths. The deny `*` rule
-    // is pushed FIRST so the allow rules (one per declared path) are matched last,
-    // which both wins evaluation and avoids triggering PermissionNext.disabled().
+    // File-ownership permission system: parse the teammate's story file and restrict
+    // file-mutation tools to the declared paths. The deny `*` rule is pushed FIRST so
+    // allow rules (one per declared path) are matched last — which both wins
+    // evaluation and avoids triggering PermissionNext.disabled().
+    //
+    // New three-section schema (`## Owns` / `## Extends` / `## Reads`) gives a
+    // path edit/write permission when it appears in EITHER Owns or Extends.
+    // `Reads` is informational only (read is already allowed by default). The
+    // parser falls back to legacy `## Output files` when no new-schema sections
+    // are present, treating every entry as Owns — fully backward compatible.
     const storyPath = extractStoryPath(input.prompt)
     if (storyPath && OUTPUT_RESTRICTED_AGENTS.has(input.agent.name)) {
-      const outputFiles = await parseOutputFiles(storyPath)
-      const outputRules = buildOutputFilesPermissionRules(outputFiles)
+      const ownership = await readStoryOwnership(storyPath)
+      const outputRules = buildOwnershipPermissionRules(ownership)
       if (outputRules.length > 0) {
-        log.info("applying single-writer permission rules", {
+        log.info("applying file-ownership permission rules", {
           teamName: input.teamName,
           name: input.name,
           storyPath,
-          outputFiles,
+          owns: ownership.owns,
+          extends: ownership.extends,
+          reads: ownership.reads,
         })
         rules.push(...outputRules)
       }

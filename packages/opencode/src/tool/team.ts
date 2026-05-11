@@ -3,6 +3,7 @@ import path from "path"
 import fs from "fs/promises"
 import { Tool } from "./tool"
 import { Team, TeamTasks, WRITE_TOOLS, auditMemberFiles, type TeamTask, type WakeSubscription } from "../team"
+import { PermissionNext } from "../permission/next"
 import { TeamMessaging } from "../team/messaging"
 import { Inbox } from "../team/inbox"
 import { Session } from "../session"
@@ -355,10 +356,55 @@ export const TeamCreateTool = Tool.define("team_create", {
   },
 })
 
+const teamSpawnParameters = z.object({
+  name: z.string().describe("Unique name for this teammate, e.g. 'security-reviewer', 'frontend-impl'"),
+  agent: z.string().optional().describe("Agent type to use (e.g. 'explore', 'general'). Defaults to 'general'."),
+  model: z
+    .string()
+    .optional()
+    .describe(
+      "Model to use for this teammate in 'provider/model' format, e.g. 'anthropic/claude-sonnet-4-20250514', " +
+        "'google/gemini-2.5-pro', 'openai/gpt-4.1'. Must be a model available in your configured providers " +
+        "(the same models shown by /models). If omitted, inherits the agent's default or the lead's current model.",
+    ),
+  prompt: z.string().describe("Initial instructions for the teammate — what they should work on"),
+  claim_task: z.string().optional().describe("Task ID to auto-claim for this teammate"),
+  require_plan_approval: z
+    .boolean()
+    .optional()
+    .describe(
+      "If true, the teammate starts in read-only plan mode. " +
+        "They can read/search but cannot write/edit/bash until the lead approves their plan. " +
+        "The teammate should research, then send their plan to the lead via team_message. " +
+        "The lead can then use team_approve_plan to grant write access.",
+    ),
+  subscribe_to: z
+    .array(WakeSubscriptionSchema)
+    .optional()
+    .describe(
+      "Wake events the teammate should resume on while idle (Phase E event-driven idle). " +
+        "Each entry is one of: " +
+        "{ kind: 'story_status_done', storyPath: <relative .opencode/plans/stories/T*.md path> } — " +
+        "wake when that story flips Status: done (legacy alias). " +
+        "{ kind: 'story_status_change', storyPath: <relative path>, targetStatus?: <status> } — " +
+        "wake on any Status change (no targetStatus) or only when Status flips to the given value. " +
+        "{ kind: 'peer_message', from?: <name> } — wake on any inbound message (or only from a specific peer). " +
+        "{ kind: 'any_event' } — wake on any team message (default). " +
+        "{ kind: 'scheduled', at: <unix-ms timestamp> } — wake at a wall-clock time. Fires once " +
+        "and is cleared; in-memory only (lost across process restart). " +
+        "If omitted, the teammate defaults to a single { kind: 'any_event' } subscription.",
+    ),
+})
+
 /**
  * Spawn a new teammate — creates a child session and starts its prompt loop.
+ *
+ * Defined in function form (not static object) so the caller's Agent.Info is
+ * available via `initCtx.agent`. The execute() handler then evaluates
+ * `permission.team_spawn` against the target agent name, mirroring how
+ * TaskTool gates the `task` permission.
  */
-export const TeamSpawnTool = Tool.define("team_spawn", {
+export const TeamSpawnTool = Tool.define("team_spawn", async (initCtx) => ({
   description:
     "Spawn a new teammate for the current team. Each teammate runs in its own session " +
     "with its own context window. Specify the agent type, a name, and a prompt describing " +
@@ -366,46 +412,11 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
     "teammate (e.g. use Gemini for research and Claude for implementation). " +
     "SUBAGENT RELAY: If subagents are used, they CANNOT communicate with the team directly; " +
     "teammates are responsible for relaying any relevant findings.",
-  parameters: z.object({
-    name: z.string().describe("Unique name for this teammate, e.g. 'security-reviewer', 'frontend-impl'"),
-    agent: z.string().optional().describe("Agent type to use (e.g. 'explore', 'general'). Defaults to 'general'."),
-    model: z
-      .string()
-      .optional()
-      .describe(
-        "Model to use for this teammate in 'provider/model' format, e.g. 'anthropic/claude-sonnet-4-20250514', " +
-          "'google/gemini-2.5-pro', 'openai/gpt-4.1'. Must be a model available in your configured providers " +
-          "(the same models shown by /models). If omitted, inherits the agent's default or the lead's current model.",
-      ),
-    prompt: z.string().describe("Initial instructions for the teammate — what they should work on"),
-    claim_task: z.string().optional().describe("Task ID to auto-claim for this teammate"),
-    require_plan_approval: z
-      .boolean()
-      .optional()
-      .describe(
-        "If true, the teammate starts in read-only plan mode. " +
-          "They can read/search but cannot write/edit/bash until the lead approves their plan. " +
-          "The teammate should research, then send their plan to the lead via team_message. " +
-          "The lead can then use team_approve_plan to grant write access.",
-      ),
-    subscribe_to: z
-      .array(WakeSubscriptionSchema)
-      .optional()
-      .describe(
-        "Wake events the teammate should resume on while idle (Phase E event-driven idle). " +
-          "Each entry is one of: " +
-          "{ kind: 'story_status_done', storyPath: <relative .opencode/plans/stories/T*.md path> } — " +
-          "wake when that story flips Status: done (legacy alias). " +
-          "{ kind: 'story_status_change', storyPath: <relative path>, targetStatus?: <status> } — " +
-          "wake on any Status change (no targetStatus) or only when Status flips to the given value. " +
-          "{ kind: 'peer_message', from?: <name> } — wake on any inbound message (or only from a specific peer). " +
-          "{ kind: 'any_event' } — wake on any team message (default). " +
-          "{ kind: 'scheduled', at: <unix-ms timestamp> } — wake at a wall-clock time. Fires once " +
-          "and is cleared; in-memory only (lost across process restart). " +
-          "If omitted, the teammate defaults to a single { kind: 'any_event' } subscription.",
-      ),
-  }),
-  async execute(params, ctx): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
+  parameters: teamSpawnParameters,
+  async execute(
+    params: z.infer<typeof teamSpawnParameters>,
+    ctx,
+  ): Promise<{ title: string; output: string; metadata: Record<string, any> }> {
     // Reserve "lead" — it's used as a routing keyword in messaging
     if (params.name === "lead") {
       return {
@@ -441,6 +452,25 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
         title: "Error",
         output: `Agent "${agentName}" not found. Available agents: ${(await Agent.list()).map((a) => a.name).join(", ")}`,
         metadata: {},
+      }
+    }
+
+    // Per-caller permission scoping: only callers with team_spawn allowed for
+    // this specific agent name may spawn it. Mirrors TaskTool's `task` filter
+    // (Permission.evaluate("task", a.name, caller.permission)). The orchestrator
+    // explicitly opts into the writer/auditor/deployer/specialist allowlist in
+    // agent.ts; other primary agents are gated.
+    const callerAgent = initCtx?.agent
+    if (callerAgent) {
+      const decision = PermissionNext.evaluate("team_spawn", agentName, callerAgent.permission)
+      if (decision.action === "deny") {
+        return {
+          title: "Error",
+          output:
+            `Agent "${callerAgent.name}" is not authorized to team_spawn "${agentName}". ` +
+            `Configure team_spawn permission in agent.ts if this is intentional.`,
+          metadata: {},
+        }
       }
     }
 
@@ -539,7 +569,7 @@ export const TeamSpawnTool = Tool.define("team_spawn", {
       },
     }
   },
-})
+}))
 
 /**
  * Send a message to a specific teammate or the lead.

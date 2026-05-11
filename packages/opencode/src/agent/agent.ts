@@ -139,6 +139,21 @@ export namespace Agent {
               [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
               [path.relative(Instance.worktree, path.join(Global.Path.data, "plans", "*.md"))]: "allow",
             },
+            // Per-target task allowlist. The planner uses subagents only for
+            // read-only exploration / pre-review. Other subagents (writers,
+            // deployers) are not relevant in plan mode and are denied to keep
+            // the agent menu focused. Orchestrator handles writer spawning.
+            task: {
+              "*": "deny",
+              "flow-codebase-explorer": "allow",
+              "flow-economic-explorer": "allow",
+              "flow-storage-explorer": "allow",
+              "flow-cu-explorer": "allow",
+              "flow-cross-vm-explorer": "allow",
+              "flow-security-pre-review": "allow",
+              explore: "allow",
+              general: "allow",
+            },
           }),
           user,
         ),
@@ -218,6 +233,24 @@ export namespace Agent {
             // no need (and no permission) to read inbox manually. Other agents
             // keep this tool for legitimate in-loop peek scenarios.
             team_read_inbox: "deny",
+            // Per-target team_spawn allowlist — only the Flow specialists the
+            // orchestrator coordinates. Mirrors TaskTool's `task` permission
+            // gating, evaluated in TeamSpawnTool.execute(). Other agent types
+            // (e.g. random user-defined agents) are denied by the leading "*".
+            team_spawn: {
+              "*": "deny",
+              "flow-cadence-writer": "allow",
+              "flow-cadence-deploy": "allow",
+              "flow-test-architect": "allow",
+              "flow-security-auditor": "allow",
+              "flow-red-team-auditor": "allow",
+              "flow-cross-vm-bridge": "allow",
+              "flow-cu-profiler": "allow",
+              "flow-economic-designer": "allow",
+              "flow-storage-architect": "allow",
+              "flow-frontend-dev": "allow",
+              "flow-workspace-setup": "allow",
+            },
           }),
           user,
         ),

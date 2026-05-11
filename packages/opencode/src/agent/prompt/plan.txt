@@ -472,6 +472,84 @@ Every story declares its file footprint in THREE sections. This is how the spawn
 | `.opencode/plans/stories/T*.md` | Owns = assigned agent |
 | `.opencode/reports/*.md` | Owns = author |
 
+## Common file-ownership patterns (apply these exactly)
+
+The convention table above maps file patterns to default ownership. Below are
+worked examples for the five recurring cases. Use them verbatim — the planner
+has been observed mis-classifying these and blocking writers downstream.
+
+**1. New contract — writer Owns the .cdc, Extends flow.json**
+
+```markdown
+Story T02: writer creates cadence/contracts/Crowdfunding.cdc
+## Owns
+- cadence/contracts/Crowdfunding.cdc
+## Extends
+- flow.json    # MUST include — to register the new contract in `contracts` section
+```
+
+**2. New transaction or script — writer Owns it, NO flow.json extension required**
+
+Transactions and scripts are not registered in `flow.json`. Do NOT add it.
+
+```markdown
+Story T03: writer creates transactions
+## Owns
+- cadence/transactions/contribute.cdc
+- cadence/transactions/claim_refund.cdc
+## Extends
+- (nothing — transactions are not registered in flow.json)
+```
+
+**3. Test that exercises a new contract — writer Owns the test, Reads the contract**
+
+The contract's original writer Owns it. Tests Read it.
+
+```markdown
+Story T04: writer writes happy-path tests
+## Owns
+- cadence/tests/crowdfunding_test.cdc
+## Reads
+- cadence/contracts/Crowdfunding.cdc
+```
+
+**4. Audit fix on an existing contract — writer Extends the contract**
+
+The original writer Owns the contract. The audit-fix story Extends it.
+
+```markdown
+Story T08: writer applies audit fixes
+## Extends
+- cadence/contracts/Crowdfunding.cdc   # original writer Owns; we extend with fixes
+- flow.json                            # if changes affect deploy / aliases / dependencies
+```
+
+**5. Deploy phase — deploy agent Extends flow.json**
+
+Deploy may add network-specific aliases or update deployment lists.
+
+```markdown
+Story T09: deploy to emulator/testnet
+## Extends
+- flow.json
+## Reads
+- cadence/contracts/*.cdc
+```
+
+**Common omissions** (planners frequently get these wrong — be explicit):
+
+> Writer creates a new contract but planner puts `flow.json` only in `## Reads`.
+>   Consequence: writer cannot register the contract → lint fails → story blocked.
+>   Fix: `flow.json` must be in `## Extends` whenever a writer creates a contract.
+
+> Planner writes `not-applicable` or `none` in `## Extends`.
+>   That literal text is a parse hazard. If a story truly has nothing to Extend,
+>   omit the section entirely or leave it empty under the heading. Do not write
+>   "not-applicable" as a path.
+
+> Test writer puts `cadence/contracts/X.cdc` in `## Owns` instead of `## Reads`.
+>   The contract's original writer Owns it. Tests Read it.
+
 **Right vs Wrong:**
 
 ✅ Right — split a multi-contributor file into Owns + Extends:

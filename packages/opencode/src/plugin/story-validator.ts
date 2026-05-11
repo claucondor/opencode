@@ -3,6 +3,7 @@ import { Log } from "../util/log"
 import * as path from "path"
 import { Instance } from "../project/instance"
 import { searchBrainForError } from "./_shared/brain-search"
+import { parseStoryFileOwnership } from "../team"
 
 const log = Log.create({ service: "plugin.story-validator" })
 
@@ -177,6 +178,99 @@ async function readPrevStatus(filePath: string): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/**
+ * Extract the raw bullet text (one entry per bullet, trimmed) from a single
+ * H2 section. Unlike `parseHeadingSection` / `parseStoryFileOwnership`, this
+ * helper preserves placeholder strings ("not-applicable", "none", "n/a", "—")
+ * so they can be detected by Rule 2 below. Used only for validation.
+ */
+function rawSectionEntries(content: string, heading: string): string[] {
+  const lines = content.split("\n")
+  let inSection = false
+  const out: string[] = []
+  const headingRe = new RegExp(`^##\\s+${heading}\\b`, "i")
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (headingRe.test(line)) {
+      inSection = true
+      continue
+    }
+    if (inSection && /^##\s+/.test(line)) break
+    if (!inSection) continue
+    if (line === "") continue
+    if (!line.startsWith("-") && !line.startsWith("*")) continue
+    let cleaned = line.replace(/^[-*]\s+/, "").trim()
+    if (cleaned === "") continue
+    // Strip wrapping backticks (single-token)
+    if (cleaned.startsWith("`")) {
+      const closing = cleaned.indexOf("`", 1)
+      if (closing > 0) cleaned = (cleaned.slice(1, closing) + cleaned.slice(closing + 1)).trim()
+    }
+    // Drop trailing parenthetical annotation so the "not-applicable (intentional)" form
+    // still trips Rule 2 — the entry itself is the placeholder.
+    cleaned = cleaned.replace(/\s*\([^)]*\)\s*$/, "").trim()
+    cleaned = cleaned.replace(/`/g, "").trim()
+    if (cleaned === "") continue
+    out.push(cleaned)
+  }
+  return out
+}
+
+// Literal placeholders that must not appear as a path entry. These confuse the
+// downstream ownership parser and read as "nothing here" — the planner should
+// either omit the section entirely or leave the bullet list empty.
+const PLACEHOLDER_PATH_ENTRIES = new Set(["not-applicable", "none", "n/a", "—", "-"])
+
+/**
+ * Validate file-ownership rules for a story. Returns blocking error messages
+ * (empty array = valid). These are stricter than the field warnings above —
+ * they reject the write rather than annotating it.
+ *
+ * Exported so tests can exercise it in isolation without spinning up the
+ * plugin hook machinery.
+ *
+ * Rule 1: Story Owns any `cadence/contracts/<name>.cdc` but does NOT
+ *         Extend `flow.json`. Writers creating contracts must register
+ *         them in `flow.json` — putting it in Reads is not enough.
+ *
+ * Rule 2: A placeholder literal (`not-applicable`, `none`, `n/a`, `N/A`, `—`)
+ *         appears as a bullet entry in Owns, Extends, or Reads. Empty
+ *         sections are fine; the literal placeholder is not.
+ */
+export function validateStoryOwnershipRules(content: string): string[] {
+  const errors: string[] = []
+  const ownership = parseStoryFileOwnership(content)
+
+  // Rule 1 — Owns a new contract, but flow.json is not in Extends
+  const ownsContract = ownership.owns.some((p) => /^cadence\/contracts\/[^/]+\.cdc$/.test(p))
+  if (ownsContract) {
+    const extendsFlowJson = ownership.extends.some((p) => p === "flow.json")
+    if (!extendsFlowJson) {
+      errors.push(
+        "Story Owns a new contract but does not Extend flow.json. Writers creating " +
+          "contracts must register them in flow.json. Add `flow.json` to ## Extends.",
+      )
+    }
+  }
+
+  // Rule 2 — placeholder literal in any of the three sections (raw, pre-filter)
+  for (const section of ["Owns", "Extends", "Reads"]) {
+    const raw = rawSectionEntries(content, section)
+    for (const entry of raw) {
+      if (PLACEHOLDER_PATH_ENTRIES.has(entry.toLowerCase())) {
+        errors.push(
+          `## ${section} contains the literal placeholder "${entry}". Use empty sections or omit them entirely. ` +
+            "The literal `not-applicable` (and similar placeholders) cause parse confusion. " +
+            "Just leave the section's bullet list empty.",
+        )
+        break // one error per section is enough
+      }
+    }
+  }
+
+  return errors
 }
 
 function validateStoryFields(filePath: string, content: string): string[] {
@@ -393,6 +487,27 @@ export async function StoryValidatorPlugin(_input: PluginInput): Promise<Hooks> 
         if (diagnostic !== null) {
           output.output = (output.output ?? "") + diagnostic
         }
+      }
+
+      // Ownership-rule validation (blocking). Reject the write if a story
+      // Owns a new contract without Extending flow.json, or if a section
+      // contains a placeholder literal like "not-applicable".
+      const ownershipFailures: string[] = []
+      for (const entry of entries) {
+        const file = Bun.file(entry.path)
+        if (!(await file.exists().catch(() => false))) continue
+        const content = await file.text()
+        const errs = validateStoryOwnershipRules(content)
+        if (errs.length === 0) continue
+        ownershipFailures.push(
+          `${path.basename(entry.path)}:\n` + errs.map((e) => `  • ${e}`).join("\n"),
+        )
+      }
+      if (ownershipFailures.length > 0) {
+        throw new Error(
+          "Story ownership rules failed — fix the story file and retry:\n\n" +
+            ownershipFailures.join("\n\n"),
+        )
       }
 
       // DONE gate: if any story transitioned TO Status: done, run lint +

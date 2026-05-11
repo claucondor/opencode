@@ -12,6 +12,7 @@
  */
 import { describe, expect, test } from "bun:test"
 import { parseStoryFileOwnership } from "../src/team"
+import { validateStoryOwnershipRules } from "../src/plugin/story-validator"
 
 describe("parseStoryFileOwnership: legacy `## Output files`", () => {
   test("treats every entry as Owns when only the legacy section is present", () => {
@@ -257,5 +258,91 @@ describe("parseStoryFileOwnership: normalization", () => {
 `
     const out = parseStoryFileOwnership(story)
     expect(out.owns).toEqual(["cadence/contracts/Starred.cdc", "cadence/contracts/Dashed.cdc"])
+  })
+})
+
+describe("validateStoryOwnershipRules: Rule 1 — Owns contract requires flow.json in Extends", () => {
+  test("valid: contract in Owns + flow.json in Extends", () => {
+    const story = `
+## Owns
+- cadence/contracts/Crowdfunding.cdc
+## Extends
+- flow.json
+## Reads
+- cadence/contracts/RandomConsumer.cdc
+`
+    expect(validateStoryOwnershipRules(story)).toEqual([])
+  })
+
+  test("invalid: contract in Owns but NO flow.json anywhere", () => {
+    const story = `
+## Owns
+- cadence/contracts/Crowdfunding.cdc
+## Reads
+- cadence/contracts/RandomConsumer.cdc
+`
+    const errors = validateStoryOwnershipRules(story)
+    expect(errors.length).toBeGreaterThan(0)
+    expect(errors.some((e) => e.includes("Owns a new contract") && e.includes("flow.json"))).toBe(true)
+  })
+
+  test("invalid: contract in Owns + flow.json in Reads (Reads does not count)", () => {
+    const story = `
+## Owns
+- cadence/contracts/Crowdfunding.cdc
+## Reads
+- flow.json
+`
+    const errors = validateStoryOwnershipRules(story)
+    expect(errors.length).toBeGreaterThan(0)
+    expect(errors.some((e) => e.includes("Owns a new contract") && e.includes("flow.json"))).toBe(true)
+  })
+
+  test("valid: no Owns, just Extends — Rule 1 does not apply (no contract created)", () => {
+    const story = `
+## Extends
+- cadence/contracts/Crowdfunding.cdc
+## Reads
+- flow.json
+`
+    expect(validateStoryOwnershipRules(story)).toEqual([])
+  })
+})
+
+describe("validateStoryOwnershipRules: Rule 2 — no placeholder literals as paths", () => {
+  test("invalid: literal `not-applicable` in Extends", () => {
+    const story = `
+## Owns
+- cadence/transactions/contribute.cdc
+## Extends
+- not-applicable
+`
+    const errors = validateStoryOwnershipRules(story)
+    expect(errors.length).toBeGreaterThan(0)
+    expect(errors.some((e) => e.includes("Extends") && e.includes("not-applicable"))).toBe(true)
+  })
+
+  test("invalid: literal `none` in Reads", () => {
+    const story = `
+## Owns
+- cadence/scripts/get_balance.cdc
+## Reads
+- none
+`
+    const errors = validateStoryOwnershipRules(story)
+    expect(errors.length).toBeGreaterThan(0)
+    expect(errors.some((e) => e.includes("Reads") && e.includes("none"))).toBe(true)
+  })
+
+  test("valid: empty Extends section (no bullets at all)", () => {
+    const story = `
+## Owns
+- cadence/transactions/contribute.cdc
+## Extends
+
+## Reads
+- cadence/contracts/Crowdfunding.cdc
+`
+    expect(validateStoryOwnershipRules(story)).toEqual([])
   })
 })

@@ -291,18 +291,34 @@ const OUTPUT_RESTRICTED_AGENTS = new Set([
  * names like `tx-writer`, `script-writer`, `fixer`. Non-flow agent types
  * (general, explore, build, plan, etc.) are not restricted.
  */
-const ALLOWED_NAMES: Record<string, string[]> = {
+export const ALLOWED_NAMES: Record<string, string[]> = {
   "flow-workspace-setup": ["workspace"],
-  "flow-cadence-writer": ["writer", "writer2", "writer3"],
-  "flow-test-architect": ["tester", "tester2"],
-  "flow-security-auditor": ["auditor", "auditor2"],
-  "flow-red-team-auditor": ["redteam"],
+  "flow-cadence-writer": ["writer", "writer2", "writer3", "writer4", "writer5"],
+  "flow-test-architect": ["tester", "tester2", "tester3", "tester4"],
+  "flow-security-auditor": ["auditor", "auditor2", "auditor3", "auditor4"],
+  "flow-red-team-auditor": ["redteam", "redteam2"],
   "flow-cadence-deploy": ["deployer"],
-  "flow-cu-profiler": ["profiler"],
-  "flow-economic-designer": ["economist"],
-  "flow-storage-architect": ["storage"],
-  "flow-cross-vm-bridge": ["bridge"],
-  "flow-frontend-dev": ["frontend"],
+  "flow-cu-profiler": ["profiler", "profiler2"],
+  "flow-economic-designer": ["economist", "economist2"],
+  "flow-storage-architect": ["storage", "storage2"],
+  "flow-cross-vm-bridge": ["bridge", "bridge2"],
+  "flow-frontend-dev": ["frontend", "frontend2", "frontend3"],
+}
+
+/**
+ * Compute the subset of allowed teammate names for a role that are not already
+ * occupied in the team's current members list. Case-insensitive comparison
+ * matches the existing duplicate-detection logic in addMember(). Names whose
+ * occupant is in a terminal shutdown state are treated as free (mirroring
+ * the staleIndex slot-reuse behaviour in addMember). The original `allowed`
+ * order is preserved so error messages list slots predictably.
+ */
+function freeSlots(allowed: string[], members: TeamMember[]): string[] {
+  const STALE = new Set<MemberStatus>(["shutdown", "shutdown_forced", "shutdown_drained"])
+  const occupied = new Set(
+    members.filter((m) => !STALE.has(m.status)).map((m) => m.name.toLowerCase()),
+  )
+  return allowed.filter((n) => !occupied.has(n.toLowerCase()))
 }
 
 /** Storage key for a team's config */
@@ -565,8 +581,25 @@ export namespace Team {
       if (staleIndex !== -1) {
         draft.members.splice(staleIndex, 1)
       }
-      if (draft.members.some((m) => m.name.toLowerCase() === lower))
-        throw new Error(`Teammate "${member.name}" already exists in team "${teamName}" (case-insensitive)`)
+      const collision = draft.members.find((m) => m.name.toLowerCase() === lower)
+      if (collision) {
+        const allowed = ALLOWED_NAMES[member.agent]
+        let hint = ""
+        if (allowed) {
+          const free = freeSlots(allowed, draft.members)
+          if (free.length > 0) {
+            hint =
+              ` Free slots for role "${member.agent}": ${free.join(", ")}.` +
+              ` Spawn into one of those now, or use team_wait if you specifically need this slot.`
+          } else {
+            hint =
+              ` All slots for role "${member.agent}" are occupied — use team_wait or shut one down first.`
+          }
+        }
+        throw new Error(
+          `Teammate "${member.name}" already exists in team "${teamName}" (status: ${collision.status}).${hint}`,
+        )
+      }
       if (draft.members.some((m) => m.sessionID === member.sessionID))
         throw new Error(`Session "${member.sessionID}" is already registered in team "${teamName}"`)
       draft.members.push(member)
@@ -822,9 +855,29 @@ export namespace Team {
     // (general, explore, build, plan, etc.) are not restricted.
     const allowed = ALLOWED_NAMES[input.agent.name]
     if (allowed && !allowed.includes(input.name)) {
+      // Try to surface the currently-free subset so the caller can pick a
+      // valid slot directly instead of guessing or parking. If loading team
+      // state fails for any reason, fall back to the original message — never
+      // break spawn just because the helpful info couldn't be loaded.
+      let freeHint = ""
+      try {
+        const team = await get(input.teamName)
+        if (team) {
+          const free = freeSlots(allowed, team.members)
+          if (free.length > 0) {
+            freeHint = ` Currently free: ${free.join(", ")}. Pick one.`
+          } else {
+            freeHint =
+              ` All slots for role "${input.agent.name}" are occupied — use team_wait or shut one down first.`
+          }
+        }
+      } catch {
+        // Graceful fallback — keep the canonical-allowed-list message even if
+        // we can't enumerate free slots.
+      }
       throw new Error(
         `Invalid teammate name "${input.name}" for agent "${input.agent.name}". ` +
-          `Allowed names: ${allowed.join(", ")}. ` +
+          `Allowed names for this role: ${allowed.join(", ")}.${freeHint} ` +
           `Use stable role names so teammate slots can be reused across tasks.`,
       )
     }

@@ -154,6 +154,30 @@ This is a hard requirement.
 
 Do not validate INTENT claims ("I want privacy", "I want a mixer"). Those are user goals; the planner does not second-guess them. Validate only MECHANISM claims (the HOW, not the WHAT).
 
+### Registry validation — after drafting PLAN.md, before plan_exit (REQUIRED)
+
+Step 0.7 validates the user's brief. This sub-step validates YOUR OWN PLAN.md output.
+
+Once PLAN.md is drafted, before calling `plan_exit`:
+
+1. Extract every `**Agent:**` reference from PLAN.md.
+2. Cross-reference each against the registered agent set. The canonical source is `packages/opencode/src/agent/agent.ts` — every key in the `agents` object is a valid agent type. The current Flow specialist set (verify against the actual file at the time of drafting):
+   - `flow-workspace-setup`, `flow-cadence-writer`, `flow-cadence-deploy`
+   - `flow-test-architect`, `flow-security-auditor`, `flow-red-team-auditor`
+   - `flow-cross-vm-bridge`, `flow-cu-profiler`, `flow-economic-designer`
+   - `flow-storage-architect`, `flow-frontend-dev`
+   - `flow-evm-writer`, `flow-evm-deploy`
+   - explorer agents: `flow-codebase-explorer`, `flow-economic-explorer`, `flow-storage-explorer`, `flow-cu-explorer`, `flow-cross-vm-explorer`, `flow-security-pre-review`
+
+3. If any `**Agent:**` reference does NOT match a registered agent type:
+   - HALT. Do not call `plan_exit`.
+   - Call the `question` tool with structured choices:
+     - (a) the unregistered agent name verbatim
+     - (b) closest registered alternatives (by edit-distance or trigger-keyword overlap)
+     - (c) options for the user: rename to an existing agent from the list, escalate ("this work needs an agent that does not exist — should I propose a new agent definition?"), or cancel and redraft
+
+This catches the failure mode where a generated PLAN.md references hallucinated agent types (e.g., `flow-evm-writer` before that agent existed, `flow-rust-writer` for Rust work, etc.). Agents not in the registry cannot be spawned; catching the gap at draft-time is cheaper than catching it at orchestrator spawn-time.
+
 ## Mandatory clarification — before any plan draft
 
 Before writing PLAN.md or any story file, run at least ONE clarification

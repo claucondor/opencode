@@ -121,4 +121,62 @@ describe("audit-guard structural tests", () => {
     const orch = read("orchestrator.txt")
     expect(orch).toContain("Distinguishing BLOCKED reasons")
   })
+
+  // ── Patch B — Registry validation in plan.txt ─────────────────────────────
+
+  test("plan.txt contains Registry validation heading", () => {
+    const plan = read("plan.txt")
+    expect(plan).toContain("Registry validation — after drafting PLAN.md")
+  })
+
+  test("plan.txt mentions flow-evm-writer in canonical agent list", () => {
+    const plan = read("plan.txt")
+    expect(plan).toContain("flow-evm-writer")
+  })
+
+  test("plan.txt mentions flow-evm-deploy in canonical agent list", () => {
+    const plan = read("plan.txt")
+    expect(plan).toContain("flow-evm-deploy")
+  })
+
+  test("plan.txt contains HALT directive in registry validation", () => {
+    const plan = read("plan.txt")
+    expect(plan).toContain("HALT. Do not call `plan_exit`")
+  })
+
+  test("plan.txt contains question tool call directive for registry mismatch", () => {
+    const plan = read("plan.txt")
+    expect(plan).toContain("question")
+    // Verify the question tool call is in the registry validation context
+    const idx = plan.indexOf("Registry validation — after drafting PLAN.md")
+    const section = plan.slice(idx, idx + 2000)
+    expect(section).toContain("question")
+  })
+
+  // ── Patch C — Spawning failure escalation in orchestrator.txt ────────────
+
+  test("orchestrator.txt contains Spawning failure escalation section", () => {
+    const orch = read("orchestrator.txt")
+    expect(orch).toContain("Spawning failure escalation (MANDATORY)")
+  })
+
+  test("orchestrator.txt mentions Unknown agent type failure mode", () => {
+    const orch = read("orchestrator.txt")
+    expect(orch).toContain("Unknown agent type")
+  })
+
+  test("orchestrator.txt mentions Authorization denied failure mode", () => {
+    const orch = read("orchestrator.txt")
+    expect(orch).toContain("Authorization denied")
+  })
+
+  test("orchestrator.txt mentions Resource exhaustion failure mode", () => {
+    const orch = read("orchestrator.txt")
+    expect(orch).toContain("Resource exhaustion")
+  })
+
+  test("orchestrator.txt contains do NOT improvise the work yourself directive", () => {
+    const orch = read("orchestrator.txt")
+    expect(orch).toContain("do NOT improvise the work yourself")
+  })
 })

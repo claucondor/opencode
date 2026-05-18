@@ -194,20 +194,26 @@ export namespace Agent {
             // Write tools — orchestrator coordinates, never implements source
             // files. Narrow allow for plan + story files so the orchestrator
             // can write/update PLAN.md and stories when no planner ran.
-            edit: {
-              "*": "deny",
-              [path.join(".opencode", "plans", "*.md")]: "allow",
-              [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
-            },
             write: {
               "*": "deny",
-              [path.join(".opencode", "plans", "*.md")]: "allow",
+              [path.join(".opencode", "plans", "PLAN.md")]: "allow",
               [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
+              [path.join(".opencode", "plans", "archive", "**")]: "allow",
+              [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
+              [path.join(".opencode", ".verification-locks", "*")]: "allow",
+            },
+            edit: {
+              "*": "deny",
+              [path.join(".opencode", "plans", "PLAN.md")]: "allow",
+              [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
+              [path.join(".opencode", "plans", "archive", "**")]: "allow",
+              [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
+              [path.join(".opencode", ".verification-locks", "*")]: "allow",
             },
             multiedit: {
               "*": "deny",
-              [path.join(".opencode", "plans", "*.md")]: "allow",
-              [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
+              [path.join(".opencode", "plans", "**")]: "allow",
+              [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
             },
             apply_patch: "deny",
             notebookedit: "deny",

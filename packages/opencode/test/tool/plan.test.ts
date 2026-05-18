@@ -167,11 +167,11 @@ describe("agent.ts — self-verification import", () => {
     expect(agentTs).toContain("PROMPT_FLOW_SELF_VERIFICATION")
   })
 
-  test("agent.ts includes PROMPT_FLOW_SELF_VERIFICATION in all 11 worker prompts", async () => {
+  test("agent.ts includes PROMPT_FLOW_SELF_VERIFICATION in all 13 worker prompts", async () => {
     const agentTs = await fs.readFile(path.resolve(__dirname, "../../src/agent/agent.ts"), "utf8")
     const occurrences = (agentTs.match(/PROMPT_FLOW_SELF_VERIFICATION/g) ?? []).length
-    // 1 import + 11 usages = 12 total occurrences
-    expect(occurrences).toBe(12)
+    // 1 import + 13 usages (11 original + flow-evm-writer + flow-evm-deploy) = 14 total occurrences
+    expect(occurrences).toBe(14)
   })
 })
 

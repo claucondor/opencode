@@ -189,3 +189,69 @@ describe("Patch A — flow-evm-writer and flow-evm-deploy registration", () => {
     expect(block).not.toContain('"snarkjs *"')
   })
 })
+
+describe("Patch C — orchestrator write/edit restriction and spawn failure escalation", () => {
+  function readAgentSrc() {
+    return readFileSync(AGENT_SRC, "utf8")
+  }
+
+  // ── C.1: agent.ts orchestrator permission deny-defaults ──────────────────
+
+  test("orchestrator write block has deny-default", () => {
+    const src = readAgentSrc()
+    // The orchestrator write block should start with "*": "deny"
+    // Find the orchestrator block and check for deny
+    const orchBlock = src.match(/orchestrator:\s*\{[\s\S]*?mode: "primary",\s*native: true,\s*\},/)
+    expect(orchBlock).toBeTruthy()
+    const block = orchBlock![0]
+    // Check write deny
+    expect(block).toContain('"*": "deny"')
+    // And the write key should be present before edit
+    const writeIdx = block.indexOf('write:')
+    const editIdx = block.indexOf('edit:')
+    expect(writeIdx).toBeGreaterThan(-1)
+    expect(editIdx).toBeGreaterThan(-1)
+  })
+
+  test("orchestrator write block allows .opencode/TEAM_WORKSPACE.md", () => {
+    const src = readAgentSrc()
+    expect(src).toContain('".opencode", "TEAM_WORKSPACE.md"')
+  })
+
+  test("orchestrator write block allows .opencode/.verification-locks/*", () => {
+    const src = readAgentSrc()
+    expect(src).toContain('".opencode", ".verification-locks", "*"')
+  })
+
+  test("orchestrator multiedit block has deny-default", () => {
+    const src = readAgentSrc()
+    // multiedit: { "*": "deny", ... }
+    expect(src).toContain('multiedit:')
+    // Check that multiedit block has deny (the orchestrator block has this)
+    const orchBlock = src.match(/orchestrator:\s*\{[\s\S]*?mode: "primary",\s*native: true,\s*\},/)
+    expect(orchBlock).toBeTruthy()
+    const block = orchBlock![0]
+    const multieditSection = block.match(/multiedit:\s*\{[\s\S]*?\}/)
+    expect(multieditSection).toBeTruthy()
+    expect(multieditSection![0]).toContain('"deny"')
+  })
+
+  // ── C.2: orchestrator.txt spawning failure escalation ────────────────────
+
+  test("orchestrator.txt contains Spawning failure escalation section", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "orchestrator.txt"), "utf8")
+    expect(content).toContain("Spawning failure escalation (MANDATORY)")
+  })
+
+  test("orchestrator.txt mentions all three failure modes", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "orchestrator.txt"), "utf8")
+    expect(content).toContain("Unknown agent type")
+    expect(content).toContain("Authorization denied")
+    expect(content).toContain("Resource exhaustion")
+  })
+
+  test("orchestrator.txt forbids improvising the writer's work", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "orchestrator.txt"), "utf8")
+    expect(content).toContain("do NOT improvise the work yourself")
+  })
+})

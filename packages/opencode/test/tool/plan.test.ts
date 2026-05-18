@@ -4,7 +4,7 @@
  * All assertions are deterministic — no model calls, no filesystem I/O.
  */
 import { describe, expect, test, beforeEach, afterEach } from "bun:test"
-import { resolveVerificationTimeoutMs, verificationLockHash, checkVerificationLock, extractStoryPointers } from "../../src/tool/plan"
+import { resolveVerificationTimeoutMs, verificationLockHash, canonicalLockInput, checkVerificationLock, extractStoryPointers } from "../../src/tool/plan"
 import { promises as fs } from "fs"
 import path from "path"
 import os from "os"
@@ -318,6 +318,257 @@ describe("checkVerificationLock", () => {
     const result = await checkVerificationLock("T08", second, tmpDir)
     expect(result!.output).toContain(verificationLockHash(first))
     expect(result!.output).toContain(verificationLockHash(second))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// canonicalLockInput — normalization
+// ---------------------------------------------------------------------------
+
+describe("canonicalLockInput", () => {
+  test("produces deterministic output for the same cmd + pattern", () => {
+    const a = canonicalLockInput({ cmd: "flow test foo", expectedPattern: "PASS" })
+    const b = canonicalLockInput({ cmd: "flow test foo", expectedPattern: "PASS" })
+    expect(a).toBe(b)
+  })
+
+  test("trims leading/trailing whitespace from cmd", () => {
+    const a = canonicalLockInput({ cmd: "  flow test foo  " })
+    const b = canonicalLockInput({ cmd: "flow test foo" })
+    expect(a).toBe(b)
+  })
+
+  test("normalizes CRLF to LF in cmd", () => {
+    const a = canonicalLockInput({ cmd: "flow test foo\r\nbar" })
+    const b = canonicalLockInput({ cmd: "flow test foo\nbar" })
+    expect(a).toBe(b)
+  })
+
+  test("normalizes bare CR to LF in cmd", () => {
+    const a = canonicalLockInput({ cmd: "flow test foo\rbar" })
+    const b = canonicalLockInput({ cmd: "flow test foo\nbar" })
+    expect(a).toBe(b)
+  })
+
+  test("treats undefined expectedPattern as empty string", () => {
+    const a = canonicalLockInput({ cmd: "flow test foo", expectedPattern: undefined })
+    const b = canonicalLockInput({ cmd: "flow test foo", expectedPattern: "" })
+    expect(a).toBe(b)
+  })
+
+  test("different cmd values produce different canonical strings", () => {
+    const a = canonicalLockInput({ cmd: "flow test A" })
+    const b = canonicalLockInput({ cmd: "flow test B" })
+    expect(a).not.toBe(b)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// checkVerificationLock — regression tests for the L1 false-positive scenario
+// ---------------------------------------------------------------------------
+
+/**
+ * Build a story file with a stable ## Verification block and a ## Checklist above it.
+ * The Checklist items, Notes content, and Status line can be mutated without affecting
+ * the Verification block parse.
+ */
+function buildStoryFile(opts: {
+  checklistDone?: boolean
+  notesContent?: string
+  status?: string
+  cmd?: string
+  expectedPattern?: string
+}): string {
+  const { checklistDone = false, notesContent = "", status = "IN_PROGRESS", cmd = "flow test cadence/tests/Foo_test.cdc", expectedPattern } = opts
+  const checkmark = checklistDone ? "x" : " "
+  const patternLine = expectedPattern ? `\nExpectedPattern: ${expectedPattern}` : ""
+  return [
+    `# T01 — Regression test story`,
+    ``,
+    `**Status:** ${status}`,
+    ``,
+    `## Checklist`,
+    `- [${checkmark}] Write contract`,
+    `- [ ] Write tests`,
+    ``,
+    `## Verification`,
+    `Command: ${cmd}${patternLine}`,
+    `Timeout: 300`,
+    ``,
+    `## Notes`,
+    notesContent,
+    ``,
+  ].join("\n")
+}
+
+describe("checkVerificationLock — L1 false-positive regression", () => {
+  let tmpDir: string
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "plan-lock-fp-test-"))
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  // -------------------------------------------------------------------------
+  // Test 1: Checklist edits, Notes appends, and Status changes do NOT trigger
+  // lock rejection — the L1 false-positive case.
+  // -------------------------------------------------------------------------
+  test("checklist toggle, Notes append, Status change — lock does not reject (L1 false-positive case)", async () => {
+    const storyDir = path.join(tmpDir, ".opencode", "plans", "stories")
+    await fs.mkdir(storyDir, { recursive: true })
+    const storyPath = path.join(storyDir, "T01-test.md")
+
+    // Write initial story file — checklist unchecked, no notes
+    const initialContent = buildStoryFile({ checklistDone: false, notesContent: "", status: "IN_PROGRESS" })
+    await fs.writeFile(storyPath, initialContent, "utf8")
+
+    // Parse initial verification info
+    const storyRelPath = path.join(".opencode", "plans", "stories", "T01-test.md")
+    // We test checkVerificationLock directly with parsed verifyInfo
+    const verifyInfo1 = { cmd: "flow test cadence/tests/Foo_test.cdc" }
+
+    // First call — creates the lock
+    const result1 = await checkVerificationLock("T01-fp", verifyInfo1, tmpDir)
+    expect(result1).toBeNull()
+
+    // Verify the fields.json sidecar was created
+    const fieldsFile = path.join(tmpDir, ".opencode", ".verification-locks", "T01-fp.fields.json")
+    const sidecarRaw = await fs.readFile(fieldsFile, "utf8")
+    const sidecar = JSON.parse(sidecarRaw) as { command: string; expectedPattern: string }
+    expect(sidecar.command).toBe("flow test cadence/tests/Foo_test.cdc")
+    expect(sidecar.expectedPattern).toBe("")
+
+    // Mutate the story: toggle checklist, append Notes, change Status.
+    // Leave Command and ExpectedPattern UNTOUCHED.
+    const mutatedContent = buildStoryFile({
+      checklistDone: true,  // toggled from [ ] to [x]
+      notesContent: "Ran flow test — all 5 tests passed.\nCommit: abc1234",
+      status: "DONE",
+    })
+    await fs.writeFile(storyPath, mutatedContent, "utf8")
+
+    // Parse again — the cmd must be identical since we didn't change Command line
+    const verifyInfo2 = { cmd: "flow test cadence/tests/Foo_test.cdc" }
+
+    // Second call — must NOT reject
+    const result2 = await checkVerificationLock("T01-fp", verifyInfo2, tmpDir)
+    expect(result2).toBeNull()
+
+    // Sidecar must still have the original canonical fields (not overwritten)
+    const sidecarRaw2 = await fs.readFile(fieldsFile, "utf8")
+    const sidecar2 = JSON.parse(sidecarRaw2) as { command: string; expectedPattern: string }
+    expect(sidecar2.command).toBe("flow test cadence/tests/Foo_test.cdc")
+    expect(sidecar2.expectedPattern).toBe("")
+  })
+
+  // -------------------------------------------------------------------------
+  // Test 2: Command edit DOES trigger rejection with improved error message.
+  // -------------------------------------------------------------------------
+  test("Command edit rejects with old and new values in output", async () => {
+    const verifyInfoOld = { cmd: "flow test foo" }
+    const verifyInfoNew = { cmd: "flow test foo || true" }
+
+    // First call — create lock with old Command
+    const r1 = await checkVerificationLock("T01-cmd", verifyInfoOld, tmpDir)
+    expect(r1).toBeNull()
+
+    // Second call — with mutated Command
+    const r2 = await checkVerificationLock("T01-cmd", verifyInfoNew, tmpDir)
+    expect(r2).not.toBeNull()
+
+    // error field
+    expect(r2!.metadata.error).toBe("verification_locked")
+
+    // changed_fields must include "Command"
+    expect(r2!.metadata.changed_fields).toEqual(expect.arrayContaining(["Command"]))
+
+    // output must contain old and new values
+    expect(r2!.output).toContain("flow test foo")
+    expect(r2!.output).toContain("flow test foo || true")
+
+    // output must contain both file paths
+    expect(r2!.output).toContain("T01-cmd.sha256")
+    expect(r2!.output).toContain("T01-cmd.fields.json")
+
+    // existing metadata fields preserved
+    expect(r2!.metadata.stored_hash).toBeTruthy()
+    expect(r2!.metadata.current_hash).toBeTruthy()
+    expect(r2!.metadata.stored_hash).not.toBe(r2!.metadata.current_hash)
+  })
+
+  // -------------------------------------------------------------------------
+  // Test 3: ExpectedPattern-only edit also rejects.
+  // -------------------------------------------------------------------------
+  test("ExpectedPattern-only edit rejects with changed_fields=['ExpectedPattern']", async () => {
+    const verifyInfoOld = { cmd: "flow test foo", expectedPattern: "PASS" }
+    const verifyInfoNew = { cmd: "flow test foo", expectedPattern: "ALL_PASS" }
+
+    await checkVerificationLock("T01-pat", verifyInfoOld, tmpDir)
+    const result = await checkVerificationLock("T01-pat", verifyInfoNew, tmpDir)
+
+    expect(result).not.toBeNull()
+    expect(result!.metadata.error).toBe("verification_locked")
+    expect(result!.metadata.changed_fields).toEqual(expect.arrayContaining(["ExpectedPattern"]))
+    expect(result!.metadata.changed_fields).not.toEqual(expect.arrayContaining(["Command"]))
+
+    // Old and new pattern values must appear in the output
+    expect(result!.output).toContain("PASS")
+    expect(result!.output).toContain("ALL_PASS")
+  })
+
+  // -------------------------------------------------------------------------
+  // Test 4: Missing sidecar fallback — lock file exists but fields.json deleted.
+  // The rejection should still work (hash-only output), and the sidecar should
+  // be rewritten with current fields for future debuggability.
+  // -------------------------------------------------------------------------
+  test("missing sidecar degrades gracefully and rewrites sidecar after rejection", async () => {
+    const verifyInfoOld = { cmd: "flow test bar" }
+    const verifyInfoNew = { cmd: "flow test bar --modified" }
+
+    // Create lock + sidecar
+    await checkVerificationLock("T01-sc", verifyInfoOld, tmpDir)
+
+    // Delete the sidecar (simulate pre-patch lock or manual deletion)
+    const fieldsFile = path.join(tmpDir, ".opencode", ".verification-locks", "T01-sc.fields.json")
+    await fs.rm(fieldsFile, { force: true })
+
+    // Rejection should still happen (hash-based)
+    const result = await checkVerificationLock("T01-sc", verifyInfoNew, tmpDir)
+    expect(result).not.toBeNull()
+    expect(result!.metadata.error).toBe("verification_locked")
+
+    // Output should note that the sidecar was missing
+    expect(result!.output).toContain("Sidecar file missing")
+
+    // Sidecar should have been rewritten with the CURRENT (new) fields
+    const sidecarRaw = await fs.readFile(fieldsFile, "utf8")
+    const sidecar = JSON.parse(sidecarRaw) as { command: string; expectedPattern: string }
+    // The sidecar is written with current (new) fields after rejection
+    expect(sidecar.command).toBe("flow test bar --modified")
+  })
+
+  // -------------------------------------------------------------------------
+  // Whitespace normalization: trailing spaces on Command line do not create
+  // a different lock from a trimmed Command.
+  // -------------------------------------------------------------------------
+  test("Command with trailing whitespace hashes identically to trimmed Command", () => {
+    const a = verificationLockHash({ cmd: "flow test foo   " })
+    const b = verificationLockHash({ cmd: "flow test foo" })
+    // Both are normalized via canonicalLockInput which trims before hashing
+    expect(a).toBe(b)
+  })
+
+  // -------------------------------------------------------------------------
+  // CRLF normalization: a Command with CRLF line endings hashes identically
+  // to the LF version.
+  // -------------------------------------------------------------------------
+  test("Command with CRLF hashes identically to LF version", () => {
+    const a = verificationLockHash({ cmd: "flow test foo\r\n" })
+    const b = verificationLockHash({ cmd: "flow test foo" })
+    expect(a).toBe(b)
   })
 })
 

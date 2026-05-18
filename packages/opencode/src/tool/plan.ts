@@ -148,41 +148,91 @@ type VerificationCommand = {
   expectedPattern?: string
 }
 
+/**
+ * Shape stored in the sidecar file `<taskId>.fields.json` alongside the SHA-256
+ * lock file.  Keeps the canonical fields in plaintext so that on a mismatch the
+ * error message can surface old-vs-new values without reversing the hash.
+ */
+type VerificationLockFields = {
+  command: string
+  expectedPattern: string
+}
+
 async function readVerificationCommand(storyRelPath: string): Promise<VerificationCommand | null> {
   const storyAbs = path.join(Instance.worktree, storyRelPath)
   const file = Bun.file(storyAbs)
   if (!(await file.exists())) return null
   const content = await file.text()
-  const blockMatch = content.match(/##\s+Verification\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  // Normalize line endings before parsing so CRLF files behave identically to LF.
+  const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+  const blockMatch = normalized.match(/##\s+Verification\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
   if (!blockMatch || !blockMatch[1]) return null
   const block = blockMatch[1]
   const cmdMatch = block.match(/^Command:\s*(.+)$/m)
   if (!cmdMatch || !cmdMatch[1]) return null
-  const cmd = cmdMatch[1].trim()
+  // Trim leading/trailing whitespace and normalize any embedded CRLF remnants.
+  const cmd = cmdMatch[1].replace(/\r/g, "").trim()
   const patternMatch = block.match(/^ExpectedPattern:\s*(.+)$/m)
-  const expectedPattern = patternMatch && patternMatch[1] ? patternMatch[1].trim() : undefined
+  const expectedPattern =
+    patternMatch && patternMatch[1] ? patternMatch[1].replace(/\r/g, "").trim() : undefined
   return { cmd, expectedPattern }
 }
 
 /**
+ * Build the deterministic canonical string that is fed to SHA-256.
+ *
+ * Only Command and ExpectedPattern participate in the hash.
+ *
+ * Timeout is intentionally excluded.  Round 2 of the verification-lock design
+ * made this a deliberate choice: Timeout is a tunable performance knob, not part
+ * of the acceptance contract.  Including it would cause a lock rejection every
+ * time an operator adjusts the timeout to suit a slower CI runner, which is a
+ * legitimate and expected operation.  Do not add Timeout here without first
+ * auditing every place that creates or updates a lock file.
+ *
+ * Normalization rules (applied before hashing):
+ *   - Leading/trailing whitespace trimmed from both fields.
+ *   - Line endings within the values normalized to LF (\n).
+ *   - ExpectedPattern defaults to empty string when absent.
+ *
+ * Exported for unit tests.
+ */
+export function canonicalLockInput(verifyInfo: VerificationCommand): string {
+  const cmd = verifyInfo.cmd.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
+  const pattern = (verifyInfo.expectedPattern ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim()
+  return `Command: ${cmd}\nExpectedPattern: ${pattern}`
+}
+
+/**
  * Compute the SHA-256 hex digest for a VerificationCommand.
- * Only Command + expectedPattern are hashed — Timeout is intentionally excluded
- * so that legit timeout tuning does not violate the lock.
+ * Delegates to canonicalLockInput for deterministic, normalized serialization.
  *
  * Exported so it can be unit-tested without filesystem I/O.
  */
 export function verificationLockHash(verifyInfo: VerificationCommand): string {
-  const input = `${verifyInfo.cmd}\n${verifyInfo.expectedPattern ?? ""}`
-  return crypto.createHash("sha256").update(input, "utf8").digest("hex")
+  return crypto.createHash("sha256").update(canonicalLockInput(verifyInfo), "utf8").digest("hex")
+}
+
+/** Truncate a string for display, appending "..." when truncated. */
+function truncate(s: string, max = 200): string {
+  return s.length > max ? s.slice(0, max) + "..." : s
 }
 
 /**
  * Check or create the verification lock for a task.
  *
- * - If no lock file exists: write one with the current hash and return null (proceed).
+ * - If no lock file exists: write one (plus sidecar .fields.json) and return null (proceed).
  * - If a lock file exists and the hash matches: return null (proceed).
- * - If a lock file exists and the hash differs: return an error result object.
+ * - If a lock file exists and the hash differs: return an error result object that
+ *   surfaces the old vs new field values (read from the sidecar).
  * - If the lock file is unreadable/corrupt: log a warning, overwrite with current hash, return null.
+ *
+ * Sidecar file (.fields.json): stores the canonical Command/ExpectedPattern at lock-creation
+ * time so that the error message on mismatch can show exactly what changed without reversing
+ * the SHA-256 hash.  If the sidecar is missing (e.g., lock was created by pre-patch code),
+ * the error degrades gracefully to hash-only output and the sidecar is written with the
+ * CURRENT fields for future debuggability — but only after rejecting, so the old evidence
+ * is not silently overwritten.
  *
  * @param taskId   - Task identifier, e.g. "T02". Used for the lock filename and error messages.
  * @param verifyInfo - Already-parsed VerificationCommand (cmd + optional expectedPattern).
@@ -198,7 +248,12 @@ export async function checkVerificationLock(
   const root = worktree ?? Instance.worktree
   const locksDir = path.join(root, ".opencode", ".verification-locks")
   const lockFile = path.join(locksDir, `${taskId}.sha256`)
+  const fieldsFile = path.join(locksDir, `${taskId}.fields.json`)
   const currentHash = verificationLockHash(verifyInfo)
+  const currentFields: VerificationLockFields = {
+    command: verifyInfo.cmd.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim(),
+    expectedPattern: (verifyInfo.expectedPattern ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim(),
+  }
 
   let storedHash: string | null = null
   try {
@@ -229,9 +284,10 @@ export async function checkVerificationLock(
   }
 
   if (storedHash === null) {
-    // First call (or corrupt lock): write the lock and proceed.
+    // First call (or corrupt lock): write the lock + sidecar and proceed.
     await fs.mkdir(locksDir, { recursive: true })
     await fs.writeFile(lockFile, currentHash, "utf8")
+    await fs.writeFile(fieldsFile, JSON.stringify(currentFields, null, 2), "utf8")
     return null
   }
 
@@ -239,24 +295,101 @@ export async function checkVerificationLock(
     return null
   }
 
-  // Hash mismatch — reject.
+  // Hash mismatch — read sidecar to surface old field values.
+  let oldFields: VerificationLockFields | null = null
+  try {
+    const raw = await fs.readFile(fieldsFile, "utf8")
+    const parsed = JSON.parse(raw) as unknown
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      "command" in parsed &&
+      typeof (parsed as Record<string, unknown>).command === "string"
+    ) {
+      oldFields = parsed as VerificationLockFields
+    }
+  } catch {
+    // Sidecar missing or unreadable — degrade gracefully (hash-only error).
+  }
+
+  // Determine which fields changed.
+  const changedFields: string[] = []
+  let fieldDiffLines = ""
+
+  if (oldFields) {
+    const oldCmd = oldFields.command
+    const oldPattern = oldFields.expectedPattern ?? ""
+    const newCmd = currentFields.command
+    const newPattern = currentFields.expectedPattern ?? ""
+
+    if (oldCmd !== newCmd) {
+      changedFields.push("Command")
+      fieldDiffLines +=
+        `  - Command:\n` +
+        `      was: ${truncate(oldCmd)}\n` +
+        `      now: ${truncate(newCmd)}\n`
+    }
+    if (oldPattern !== newPattern) {
+      changedFields.push("ExpectedPattern")
+      fieldDiffLines +=
+        `  - ExpectedPattern:\n` +
+        `      was: ${truncate(oldPattern)}\n` +
+        `      now: ${truncate(newPattern)}\n`
+    }
+    if (changedFields.length === 0) {
+      // Hash differs but fields look the same — normalization changed between code versions.
+      changedFields.push("Command")
+      fieldDiffLines =
+        `  - (Hash changed; field values appear identical after normalization.\n` +
+        `     This may indicate the lock was created by an older code version.\n` +
+        `     Removing both files and re-locking is safe.)\n`
+    }
+  } else {
+    // No sidecar — we can only report hashes.
+    changedFields.push("Command")
+    fieldDiffLines =
+      `  - (Sidecar file missing — cannot show old field values.\n` +
+      `     Lock was likely created before this patch. Sidecar will be written\n` +
+      `     with current fields after this rejection for future debuggability.)\n`
+    // Write sidecar now (with current fields) so the NEXT mismatch has context.
+    // We write AFTER rejecting, not before, to preserve the original lock hash.
+    try {
+      await fs.mkdir(locksDir, { recursive: true })
+      await fs.writeFile(fieldsFile, JSON.stringify(currentFields, null, 2), "utf8")
+    } catch {
+      // Non-fatal — best-effort.
+    }
+  }
+
+  const lockRelPath = `.opencode/.verification-locks/${taskId}.sha256`
+  const fieldsRelPath = `.opencode/.verification-locks/${taskId}.fields.json`
+
+  const output =
+    `update_plan rejected: ## Verification fields modified for ${taskId}:\n` +
+    fieldDiffLines +
+    `\n` +
+    `Story Verification is an immutable acceptance contract. Rewriting it to make\n` +
+    `verification pass is a protocol violation.\n` +
+    `\n` +
+    `Lock file:    ${lockRelPath}\n` +
+    `Fields file:  ${fieldsRelPath}\n` +
+    `\n` +
+    `If the change is intentional (e.g., the user authorized a Command rewrite), the\n` +
+    `operator removes both files. Otherwise restore the original Command/Pattern\n` +
+    `and retry.\n` +
+    `\n` +
+    `Stored hash: ${storedHash}\n` +
+    `Current hash: ${currentHash}\n`
+
   return {
-    title: `update_plan rejected: ## Verification Command was modified for ${taskId}`,
-    output:
-      `update_plan rejected: the Verification section's Command (or expectedPattern) for ${taskId} ` +
-      `was modified since this task was first verified.\n\n` +
-      `Story Verification is an immutable acceptance contract from the orchestrator's side. ` +
-      `Rewriting it to make verification pass is a protocol violation.\n\n` +
-      `If the Command is genuinely wrong, escalate to the user with the failing output. ` +
-      `The lock file lives at .opencode/.verification-locks/${taskId}.sha256 ` +
-      `and only the user should remove it.\n\n` +
-      `Expected (locked) hash: ${storedHash}\n` +
-      `Current hash:           ${currentHash}\n`,
+    title: `update_plan rejected: ## Verification fields modified for ${taskId}`,
+    output,
     metadata: {
       task_id: taskId,
       error: "verification_locked",
       stored_hash: storedHash,
       current_hash: currentHash,
+      changed_fields: changedFields,
     },
   }
 }

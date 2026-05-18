@@ -19,6 +19,7 @@ import PROMPT_SUMMARY from "./prompt/summary.txt"
 import PROMPT_TITLE from "./prompt/title.txt"
 import PROMPT_FLOW_TEAM_PROTOCOL from "./prompt/flow/_shared/team-protocol.txt"
 import PROMPT_FLOW_SELF_VERIFICATION from "./prompt/flow/_shared/self-verification.txt"
+import PROMPT_FLOW_HALT_ON_IMPOSSIBILITY from "./prompt/flow/_shared/halt-on-impossibility.txt"
 import PROMPT_FLOW_CADENCE_DEPLOY from "./prompt/flow/cadence-deploy.txt"
 import PROMPT_FLOW_CROSS_VM_BRIDGE from "./prompt/flow/cross-vm-bridge.txt"
 import PROMPT_FLOW_CU_PROFILER from "./prompt/flow/cu-profiler.txt"
@@ -353,7 +354,7 @@ export namespace Agent {
         name: "flow-workspace-setup",
         description:
           "Flow workspace setup agent. Diagnoses directory state (empty/no flow.json/already initialized), runs flow init, adds dependencies via flow CLI (never edits flow.json by hand), creates directory structure, writes TEAM_WORKSPACE.md. Always the first agent spawned on any Flow task.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_WORKSPACE_SETUP,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_WORKSPACE_SETUP,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -375,7 +376,7 @@ export namespace Agent {
         name: "flow-cadence-writer",
         description:
           "Flow Cadence contract writer. Writes, scaffolds, and fixes Cadence 1.0 contracts, transactions, scripts, and happy-path tests for what it just wrote. Loads cadence-lang, cadence-scaffold, and cadence-testing skills. Use when the task is to create or modify .cdc files.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_CADENCE_WRITER,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CADENCE_WRITER,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -403,7 +404,7 @@ export namespace Agent {
         name: "flow-security-auditor",
         description:
           "Cadence security auditor. Finds exploitable vulnerabilities, logic errors, and best practice violations. Produces structured findings with severity, exploit steps, and exact fixes. Use before any testnet/mainnet deploy.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_SECURITY_AUDITOR,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_SECURITY_AUDITOR,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-pro" },
         permission: PermissionNext.merge(
           defaults,
@@ -425,7 +426,7 @@ export namespace Agent {
         name: "flow-red-team-auditor",
         description:
           "Adversarial red-team agent for Flow protocols. Thinks like an external attacker with capital — designs profitable attack scenarios (flash loans, oracle manipulation, bridge exploits, token griefing, loyalty farming) and proves them with step-by-step exploit chains and profit calculations. Run in parallel with flow-security-auditor for full coverage.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_RED_TEAM_AUDITOR,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_RED_TEAM_AUDITOR,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-pro" },
         permission: PermissionNext.merge(
           defaults,
@@ -447,7 +448,7 @@ export namespace Agent {
         name: "flow-test-architect",
         description:
           "Flow test architect. Designs and runs complete CDC and Go/overflow test suites for Cadence contracts. Writes adversarial tests from security-auditor findings. Never reports pass without running tests.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_TEST_ARCHITECT,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_TEST_ARCHITECT,
         model: { providerID: "opencode-go", modelID: "qwen3.5-plus" },
         permission: PermissionNext.merge(
           defaults,
@@ -469,7 +470,7 @@ export namespace Agent {
         name: "flow-cadence-deploy",
         description:
           "Flow deploy agent. Owns compile → deploy → verify for Cadence contracts. Resolves build errors and confirms contracts are live. Use after security-auditor clears the code.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_CADENCE_DEPLOY,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CADENCE_DEPLOY,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -491,7 +492,7 @@ export namespace Agent {
         name: "flow-cross-vm-bridge",
         description:
           "Flow cross-VM bridge specialist. Owns the Cadence ↔ EVM boundary: EVM.dryCall, coa.call, manual ABI encoding/decoding, COA management. Use when a transaction needs to read or write EVM state from Cadence.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_CROSS_VM_BRIDGE,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CROSS_VM_BRIDGE,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -520,7 +521,7 @@ export namespace Agent {
         name: "flow-cu-profiler",
         description:
           "Flow CU profiler. Measures real gas cost of Cadence transactions on testnet. Sweeps N to find MAX_SAFE_N and FEE_PER_ENTRY. Every number comes from a sealed transaction — no estimates.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_CU_PROFILER,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CU_PROFILER,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -549,7 +550,7 @@ export namespace Agent {
         name: "flow-economic-designer",
         description:
           "Flow economic designer. Translates CU profiler numbers into protocol parameters: INDEX_FEE, treasury splits, royalty economics, solvency analysis. Always works from cu-profiler output — never estimates independently.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_ECONOMIC_DESIGNER,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_ECONOMIC_DESIGNER,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -578,7 +579,7 @@ export namespace Agent {
         name: "flow-storage-architect",
         description:
           "Flow storage architect. Redesigns Cadence resource and storage-path layouts to minimize CU. First agent to call when a transaction is near the 9,999 CU wall. Knows atree internals, dict vs array cost, inlining rules.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_STORAGE_ARCHITECT,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_STORAGE_ARCHITECT,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -607,7 +608,7 @@ export namespace Agent {
         name: "flow-frontend-dev",
         description:
           "Flow React frontend developer. Builds dapp UIs with @onflow/react-sdk and TypeScript: wallet connect, Cadence hooks, cross-VM interactions, NFT display. Use after cadence-deploy provides the contract address.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_FRONTEND_DEV,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_FRONTEND_DEV,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,

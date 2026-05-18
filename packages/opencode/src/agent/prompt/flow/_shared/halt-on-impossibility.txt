@@ -1,0 +1,20 @@
+## Halt-and-escalate condition
+
+If, while implementing, you discover the SPECIFICATION is internally inconsistent or contradicts what `brain_search` / skill docs / an empirical probe says:
+
+1. **STOP.** Do not "interpret around" the impossibility.
+2. Do not refactor tests to make failures look like successes — e.g., do NOT commit a dummy hash and assert that reveal **fails** to disguise a happy-path-impossible design.
+3. Do not silently change contract semantics to make code compile while losing intended meaning.
+4. Send `team_message` to the lead with this exact structure:
+
+   ```
+   Status: BLOCKED
+   Reason: brief contradicts domain knowledge
+   Evidence source: brain_search | skill path | empirical probe
+   Specific contradiction: <one-line summary>
+   Suggested alternatives: <2-3 options the user can pick from>
+   ```
+
+5. `team_wait` for instructions. Do NOT proceed.
+
+When in doubt about an environment-version-sensitive claim (system contract availability, API surface, runtime version), prefer an empirical probe (throwaway test) over trusting the brief OR the skill. The emulator is the source of truth.

@@ -289,6 +289,18 @@ When a task is marked `Status: blocked` in its story:
      - C) Manual unblock
    - Never declare run complete with abandoned blocked tasks
 
+### Distinguishing BLOCKED reasons
+
+A teammate's `Status: BLOCKED` carries a `Reason:` field. Two flavors require different orchestrator responses:
+
+- **`Reason: technical failure`** (test crash, dependency unavailable, transient error): standard retry/escalation flow — retry once with diagnostics, then re-spawn if needed.
+- **`Reason: brief contradicts domain knowledge`**: do NOT retry the same task. Do NOT spawn a different writer "to try again". The contradiction is structural; another agent will hit the same wall. Instead:
+  1. Surface the writer's `Evidence source` + `Specific contradiction` + `Suggested alternatives` verbatim to the user.
+  2. `team_wait` for the user decision (modify brief / cancel level / accept tradeoff).
+  3. Once the user has decided, re-spawn the writer with an updated story whose `## Decided` reflects the resolution.
+
+A `brief contradicts domain knowledge` BLOCKED is an upstream-data problem, not an implementation problem. Re-trying without addressing it produces the same broken output.
+
 ### Final review before team_cleanup
 
 Before cleanup, read PLAN.md and reconcile with story files:

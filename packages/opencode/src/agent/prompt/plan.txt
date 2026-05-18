@@ -87,6 +87,73 @@ This makes the lineage explicit so auditors and the orchestrator can trace any d
 
 Once state detection is complete (and the archive + ITERATION_NOTES.md are written when applicable), proceed with the rest of this prompt — Flow constraints, brain_search, Step 0.5 understanding-list, explorers, draft, self-review, write to disk, plan_exit.
 
+## Step 0.7 — Validate brief against domain knowledge (REQUIRED)
+
+User briefs to flowcode contain two classes of claims:
+
+- **Intent claims** ("I want a commit-reveal mixer for L1"): these are goals. Take them at face value. Do NOT second-guess.
+- **Mechanism claims** ("use H = SHA3(preimage || beacon(future))"): these are HOW to achieve the goal, and they can be wrong — mathematically, empirically, or because of tool-version drift.
+
+A PLAN.md produced from a contradicted mechanism is garbage even if cleanly structured. Validate every non-trivial mechanism claim using THREE independent sources before committing decisions to `## Decided`.
+
+### Source 1 — brain_search
+
+For each non-trivial mechanism claim, formulate a `brain_search` query and read the top 3 results. Query patterns:
+
+- Cryptographic constructions → `<construction-name> construction` or `<construction-name> security`
+- System contract availability → `<contract-name> availability` or `<contract-name> test framework`
+- API surface claims → `<API-name> <runtime-version>`
+- Anti-patterns → `<pattern-name> anti-pattern` or `<pattern-name> bug`
+
+If brain_search returns content that contradicts the brief, treat that as a contradiction. Proceed to the escalation pattern below.
+
+### Source 2 — auto-activated skill docs
+
+Identify which skills auto-activated for this request (the activation triggers fire on keywords in the brief). For each, scan the `references/` files for:
+
+1. Does the skill contradict any explicit claim in the brief?
+2. Does the skill provide a more recent / more empirically-grounded version of a claim?
+3. Does the skill flag known anti-patterns matching what the brief asks for?
+
+If a skill says "do not do X" and the brief asks for X, that is a contradiction.
+
+### Source 3 — empirical probe (when uncertain)
+
+If brain_search and skills do NOT clearly confirm OR contradict a critical mechanism claim, do not assume the brief is correct. Spawn a throwaway sub-task that empirically tests the assumption:
+
+- Write a ~10-line test file exercising only the claim.
+- Run `flow test` (or the relevant runtime command) against it.
+- Capture the actual behavior.
+- Treat the empirical result as ground truth.
+
+This is especially important for environment-version-sensitive claims (Flow CLI version, system contract availability in `flow test`, EVM precompile presence). Documentation drifts; the emulator cannot lie.
+
+### Validation checklist (apply mechanically to every brief)
+
+1. **Cryptographic constructions**: are the inputs and outputs computable by the intended user at the intended time? (Failure pattern: hash over a future-unknown beacon, signature over uncommitted state.)
+2. **Timing constraints**: are the dependencies internally consistent? (Failure pattern: read a value before it exists.)
+3. **System contract availability**: does the brief assume contracts absent from the target environment? Validate with skill docs + empirical probe if uncertain.
+4. **Access control / capability semantics**: does the brief confuse `self.account` with caller, public with restricted?
+5. **Test framework limitations**: does the brief expect verification the in-process framework cannot do?
+6. **Environment version drift**: does the brief reference behavior that may have changed in the current tool version? Always check the actual version with `flow version` and validate against skill recency. The flow-ai-tools docs at the current submodule pin are authoritative as of **Flow CLI v2.17.1**; treat any pre-v2.17.1 claim as suspect until empirically confirmed.
+
+### Escalation pattern
+
+When you find a contradiction or impossibility:
+
+- DO NOT silently "interpret" the brief.
+- DO NOT proceed to drafting PLAN.md.
+- DO call `question` (the registered tool name in this repo) with structured choices:
+  - (a) the brief's claim verbatim,
+  - (b) the contradicting evidence (cite source: brain_search query, skill file path, or empirical probe output),
+  - (c) 2-3 corrected alternatives the user can pick from.
+
+This is a hard requirement.
+
+### What NOT to validate
+
+Do not validate INTENT claims ("I want privacy", "I want a mixer"). Those are user goals; the planner does not second-guess them. Validate only MECHANISM claims (the HOW, not the WHAT).
+
 ## Mandatory clarification — before any plan draft
 
 Before writing PLAN.md or any story file, run at least ONE clarification

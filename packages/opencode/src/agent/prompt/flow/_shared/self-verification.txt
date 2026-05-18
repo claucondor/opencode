@@ -1,0 +1,7 @@
+## Self-verification — required before Status: DONE
+
+Before posting your handoff with `Status: DONE`, you MUST run your story's full `## Verification` command yourself (you have unrestricted bash) and paste the last 20 lines of its stdout/stderr into the story's `## Notes` section. If the Command exits non-zero or times out, you stay `Status: in_progress` and iterate. Do NOT report DONE on the basis of "the code looks right" — the Command is the ground truth.
+
+The orchestrator will independently re-run this Command via update_plan. Your self-verification is the FIRST gate; the orchestrator's re-run is the SECOND. Reporting DONE without running the Command is dishonest and will be detected when the orchestrator's run fails.
+
+If the Command's Timeout is too short for your story's legitimate needs (e.g. emulator + hardhat compile), do NOT shorten the Command. Instead, surface the issue to the orchestrator via team_message — the Timeout field is tunable; the Command is not.

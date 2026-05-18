@@ -11,6 +11,19 @@ import { Instance } from "../project/instance"
 import EXIT_DESCRIPTION from "./plan-exit.txt"
 import ENTER_DESCRIPTION from "./plan-enter.txt"
 
+/**
+ * Commands containing any of these substrings get an implicit 600 s floor
+ * when no explicit `Timeout:` field is declared.  Explicit Timeout always wins.
+ */
+const SLOW_BOOT_PATTERNS: readonly string[] = [
+  "flow emulator",
+  "hardhat",
+  "npm install",
+  "npx hardhat",
+  "circom",
+  "forge",
+]
+
 async function getLastModel(sessionID: string) {
   for await (const item of MessageV2.stream(sessionID)) {
     if (item.info.role === "user" && item.info.model) return item.info.model
@@ -151,22 +164,47 @@ async function readVerificationCommand(storyRelPath: string): Promise<Verificati
 }
 
 /**
+ * Pure, synchronous core of the timeout resolution logic — exported so it
+ * can be unit-tested without a real filesystem or Instance context.
+ *
+ * @param storyContent - Raw text of the story file (or empty string if missing).
+ * @returns Timeout in milliseconds.
+ */
+export function resolveVerificationTimeoutMs(storyContent: string): number {
+  if (!storyContent) return 300_000
+  const blockMatch = storyContent.match(/##\s+Verification\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
+  if (!blockMatch || !blockMatch[1]) return 300_000
+  const block = blockMatch[1]
+  const match = block.match(/^Timeout:\s*(\d+)$/m)
+  if (match && match[1]) {
+    const seconds = parseInt(match[1], 10)
+    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000
+  }
+  // No valid explicit timeout — apply slow-boot heuristic
+  const cmdMatch = block.match(/^Command:\s*(.+)$/m)
+  const cmd = cmdMatch ? cmdMatch[1].trim().toLowerCase() : ""
+  if (SLOW_BOOT_PATTERNS.some((p) => cmd.includes(p.toLowerCase()))) {
+    return 600_000
+  }
+  return 300_000
+}
+
+/**
  * Parse the `Timeout: <seconds>` field from the story's `## Verification`
- * section. Returns the timeout in milliseconds. Defaults to 120 seconds
+ * section. Returns the timeout in milliseconds. Defaults to 300 seconds
  * when the field is missing or unparseable.
+ *
+ * Heuristic: if no explicit `Timeout:` field is present AND the Command
+ * contains a slow-boot keyword (see SLOW_BOOT_PATTERNS), returns at least
+ * 600_000 ms (10 min).  An explicit Timeout always wins — even if smaller
+ * than the heuristic floor.
  */
 async function readVerificationTimeoutMs(storyRelPath: string): Promise<number> {
   const storyAbs = path.join(Instance.worktree, storyRelPath)
   const file = Bun.file(storyAbs)
-  if (!(await file.exists())) return 120_000
+  if (!(await file.exists())) return 300_000
   const content = await file.text()
-  const blockMatch = content.match(/##\s+Verification\s*\n([\s\S]*?)(?=\n##\s+|\n#\s+|$)/)
-  if (!blockMatch || !blockMatch[1]) return 120_000
-  const match = blockMatch[1].match(/^Timeout:\s*(\d+)$/m)
-  if (!match || !match[1]) return 120_000
-  const seconds = parseInt(match[1], 10)
-  if (!Number.isFinite(seconds) || seconds <= 0) return 120_000
-  return seconds * 1000
+  return resolveVerificationTimeoutMs(content)
 }
 
 /**

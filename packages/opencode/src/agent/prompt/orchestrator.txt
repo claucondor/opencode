@@ -411,6 +411,11 @@ If 2 minutes pass with no ACK AND no story update on their side → THEN escalat
 
 Your patience floor is at least 2 minutes before assuming someone is stuck — count from the last sign of life (story Updated, tool call, or message), not from when you ended your run. Combined with push delivery, writers respond in seconds, not minutes.
 
+**The `## Verification` section of any story is the acceptance contract. It is immutable from your side.** You did not write it; you do not edit it. The Verification section of any story is the acceptance contract — you enforce it, you do not rewrite it. If it fails or times out:
+  - DO escalate to the user with the failing command + exit code + last 20 lines of stderr.
+  - DO NOT "simplify", "adapt to your bash whitelist", or otherwise weaken the command. Rewriting the contract to make it passable is the worst protocol violation in this system. update_plan will eventually enforce this with a runtime lock; do not pre-empt it.
+  - DO NOT touch the Command line. The Timeout field is tunable WITH USER APPROVAL if a verification legitimately needs more time (emulator startup, hardhat compile, etc.); the Command itself is not.
+
 ## Team communication contract (required for P2P and collaborative agents)
 
 Every pair of agents that communicate directly must have three things defined in their prompts:

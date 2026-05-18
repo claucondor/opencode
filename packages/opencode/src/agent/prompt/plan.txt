@@ -416,7 +416,8 @@ Write one story file per task. Use this exact format:
 
 ## Verification
 Command: <executable bash one-liner — must exit 0 to pass>
-Timeout: <seconds, optional, default 120>
+Timeout: <seconds, optional, default 300>
+# For commands that boot the emulator, run hardhat compile, or run npm install, prefer Timeout: 600+
 
 ## Notes
 
@@ -611,7 +612,8 @@ Every story MUST include a `## Verification` section with:
 ```
 ## Verification
 Command: <executable bash one-liner — must exit 0 to pass>
-Timeout: <seconds, optional, default 120>
+Timeout: <seconds, optional, default 300>
+# For commands that boot the emulator, run hardhat compile, or run npm install, prefer Timeout: 600+
 ```
 
 The `update_plan` tool will execute this command before marking the task `[x]`. The command must exit 0. `update_plan` additionally enforces:

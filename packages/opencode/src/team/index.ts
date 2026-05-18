@@ -283,6 +283,8 @@ const OUTPUT_RESTRICTED_AGENTS = new Set([
   "flow-storage-architect",
   "flow-cross-vm-bridge",
   "flow-frontend-dev",
+  "flow-evm-writer",
+  "flow-evm-deploy",
 ])
 
 /**
@@ -303,6 +305,8 @@ export const ALLOWED_NAMES: Record<string, string[]> = {
   "flow-storage-architect": ["storage", "storage2"],
   "flow-cross-vm-bridge": ["bridge", "bridge2"],
   "flow-frontend-dev": ["frontend", "frontend2", "frontend3"],
+  "flow-evm-writer": ["evm-writer", "evm-writer2", "evm-writer3", "evm-writer4"],
+  "flow-evm-deploy": ["evm-deployer"],
 }
 
 /**

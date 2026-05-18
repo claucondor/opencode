@@ -1,0 +1,191 @@
+import { test, expect, describe } from "bun:test"
+import { readFileSync, existsSync } from "fs"
+import { join } from "path"
+
+const PROMPT_ROOT = join(import.meta.dir, "../../src/agent/prompt")
+const AGENT_SRC = join(import.meta.dir, "../../src/agent/agent.ts")
+const TEAM_SRC = join(import.meta.dir, "../../src/team/index.ts")
+
+function readAgentSrc() {
+  return readFileSync(AGENT_SRC, "utf8")
+}
+
+function readTeamSrc() {
+  return readFileSync(TEAM_SRC, "utf8")
+}
+
+describe("Patch A — flow-evm-writer and flow-evm-deploy registration", () => {
+  // ── A.1: Prompt files exist and are non-trivial ───────────────────────────
+
+  test("evm-writer.txt exists and is non-trivial (>1000 chars)", () => {
+    const p = join(PROMPT_ROOT, "flow/evm-writer.txt")
+    expect(existsSync(p)).toBe(true)
+    const content = readFileSync(p, "utf8")
+    expect(content.length).toBeGreaterThan(1000)
+  })
+
+  test("evm-deploy.txt exists and is non-trivial (>1000 chars)", () => {
+    const p = join(PROMPT_ROOT, "flow/evm-deploy.txt")
+    expect(existsSync(p)).toBe(true)
+    const content = readFileSync(p, "utf8")
+    expect(content.length).toBeGreaterThan(1000)
+  })
+
+  // ── A.1: Required section headings in evm-writer.txt ─────────────────────
+
+  test("evm-writer.txt contains Self-verification heading", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-writer.txt"), "utf8")
+    expect(content).toContain("Self-verification before reporting DONE")
+  })
+
+  test("evm-writer.txt contains halt-on-impossibility heading", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-writer.txt"), "utf8")
+    expect(content).toContain("halt-on-impossibility")
+  })
+
+  test("evm-writer.txt contains Constraints heading", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-writer.txt"), "utf8")
+    expect(content).toContain("Constraints")
+  })
+
+  test("evm-writer.txt contains Brain query identity section", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-writer.txt"), "utf8")
+    expect(content).toContain("Brain query identity")
+  })
+
+  // ── A.1: Required section headings in evm-deploy.txt ─────────────────────
+
+  test("evm-deploy.txt contains Post-deploy verification section", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-deploy.txt"), "utf8")
+    expect(content).toContain("Post-deploy verification")
+  })
+
+  test("evm-deploy.txt contains Output format section", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-deploy.txt"), "utf8")
+    expect(content).toContain("Output format")
+  })
+
+  test("evm-deploy.txt contains Constraints heading", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-deploy.txt"), "utf8")
+    expect(content).toContain("Constraints")
+  })
+
+  test("evm-deploy.txt contains Brain query identity section", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/evm-deploy.txt"), "utf8")
+    expect(content).toContain("Brain query identity")
+  })
+
+  // ── A.2: agent.ts imports ─────────────────────────────────────────────────
+
+  test("agent.ts imports PROMPT_FLOW_EVM_WRITER", () => {
+    const src = readAgentSrc()
+    expect(src).toContain('import PROMPT_FLOW_EVM_WRITER from "./prompt/flow/evm-writer.txt"')
+  })
+
+  test("agent.ts imports PROMPT_FLOW_EVM_DEPLOY", () => {
+    const src = readAgentSrc()
+    expect(src).toContain('import PROMPT_FLOW_EVM_DEPLOY from "./prompt/flow/evm-deploy.txt"')
+  })
+
+  // ── A.3: Agent definitions in agent.ts ────────────────────────────────────
+
+  test('agent.ts defines flow-evm-writer agent with name: "flow-evm-writer"', () => {
+    const src = readAgentSrc()
+    expect(src).toContain('"flow-evm-writer"')
+    expect(src).toContain('name: "flow-evm-writer"')
+  })
+
+  test('agent.ts defines flow-evm-deploy agent with name: "flow-evm-deploy"', () => {
+    const src = readAgentSrc()
+    expect(src).toContain('"flow-evm-deploy"')
+    expect(src).toContain('name: "flow-evm-deploy"')
+  })
+
+  test("flow-evm-writer includes PROMPT_FLOW_HALT_ON_IMPOSSIBILITY in its prompt", () => {
+    const src = readAgentSrc()
+    const regex = /PROMPT_FLOW_HALT_ON_IMPOSSIBILITY[^\n]*PROMPT_FLOW_EVM_WRITER|PROMPT_FLOW_EVM_WRITER[^\n]*PROMPT_FLOW_HALT_ON_IMPOSSIBILITY/
+    expect(src).toMatch(regex)
+  })
+
+  test("flow-evm-deploy includes PROMPT_FLOW_HALT_ON_IMPOSSIBILITY in its prompt", () => {
+    const src = readAgentSrc()
+    const regex = /PROMPT_FLOW_HALT_ON_IMPOSSIBILITY[^\n]*PROMPT_FLOW_EVM_DEPLOY|PROMPT_FLOW_EVM_DEPLOY[^\n]*PROMPT_FLOW_HALT_ON_IMPOSSIBILITY/
+    expect(src).toMatch(regex)
+  })
+
+  // ── A.4: Orchestrator team_spawn allowlist ────────────────────────────────
+
+  test("orchestrator team_spawn allowlist contains flow-evm-writer", () => {
+    const src = readAgentSrc()
+    // Look for the team_spawn block which contains the allowlist
+    expect(src).toContain('"flow-evm-writer": "allow"')
+  })
+
+  test("orchestrator team_spawn allowlist contains flow-evm-deploy", () => {
+    const src = readAgentSrc()
+    expect(src).toContain('"flow-evm-deploy": "allow"')
+  })
+
+  // ── A.5: ALLOWED_NAMES in team/index.ts ──────────────────────────────────
+
+  test("ALLOWED_NAMES contains flow-evm-writer with 4 slots", () => {
+    const src = readTeamSrc()
+    expect(src).toContain('"flow-evm-writer"')
+    expect(src).toContain('"evm-writer"')
+    expect(src).toContain('"evm-writer2"')
+    expect(src).toContain('"evm-writer3"')
+    expect(src).toContain('"evm-writer4"')
+  })
+
+  test("ALLOWED_NAMES contains flow-evm-deploy with evm-deployer slot", () => {
+    const src = readTeamSrc()
+    expect(src).toContain('"flow-evm-deploy"')
+    expect(src).toContain('"evm-deployer"')
+  })
+
+  // ── A.6: OUTPUT_RESTRICTED_AGENTS in team/index.ts ───────────────────────
+
+  test("OUTPUT_RESTRICTED_AGENTS contains flow-evm-writer", () => {
+    const src = readTeamSrc()
+    // Verify the Set contains the new agents
+    const restrictedSection = src.match(/const OUTPUT_RESTRICTED_AGENTS = new Set\(\[([\s\S]*?)\]\)/)
+    expect(restrictedSection).toBeTruthy()
+    expect(restrictedSection![1]).toContain('"flow-evm-writer"')
+  })
+
+  test("OUTPUT_RESTRICTED_AGENTS contains flow-evm-deploy", () => {
+    const src = readTeamSrc()
+    const restrictedSection = src.match(/const OUTPUT_RESTRICTED_AGENTS = new Set\(\[([\s\S]*?)\]\)/)
+    expect(restrictedSection).toBeTruthy()
+    expect(restrictedSection![1]).toContain('"flow-evm-deploy"')
+  })
+
+  // ── A.8: Writer vs deploy bash whitelist separation ───────────────────────
+
+  test("flow-evm-writer bash whitelist contains npx hardhat", () => {
+    const src = readAgentSrc()
+    // Find the evm-writer block and check its bash whitelist
+    const writerBlock = src.match(/"flow-evm-writer":\s*\{[\s\S]*?"flow-evm-deploy"/)
+    expect(writerBlock).toBeTruthy()
+    const block = writerBlock![0]
+    expect(block).toContain('"npx hardhat *"')
+  })
+
+  test("flow-evm-writer bash whitelist contains circom", () => {
+    const src = readAgentSrc()
+    const writerBlock = src.match(/"flow-evm-writer":\s*\{[\s\S]*?"flow-evm-deploy"/)
+    expect(writerBlock).toBeTruthy()
+    const block = writerBlock![0]
+    expect(block).toContain('"circom *"')
+  })
+
+  test("flow-evm-deploy bash whitelist does NOT contain circom", () => {
+    const src = readAgentSrc()
+    // Extract just the evm-deploy block (between "flow-evm-deploy" and "flow-cu-profiler")
+    const deployBlock = src.match(/"flow-evm-deploy":\s*\{[\s\S]*?"flow-cu-profiler"/)
+    expect(deployBlock).toBeTruthy()
+    const block = deployBlock![0]
+    expect(block).not.toContain('"circom *"')
+    expect(block).not.toContain('"snarkjs *"')
+  })
+})

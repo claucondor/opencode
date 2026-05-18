@@ -37,6 +37,8 @@ import PROMPT_FLOW_CU_EXPLORER from "./prompt/flow/cu-explorer.txt"
 import PROMPT_FLOW_CROSS_VM_EXPLORER from "./prompt/flow/cross-vm-explorer.txt"
 import PROMPT_FLOW_CODEBASE_EXPLORER from "./prompt/flow/codebase-explorer.txt"
 import PROMPT_FLOW_SECURITY_PRE_REVIEW from "./prompt/flow/security-pre-review.txt"
+import PROMPT_FLOW_EVM_WRITER from "./prompt/flow/evm-writer.txt"
+import PROMPT_FLOW_EVM_DEPLOY from "./prompt/flow/evm-deploy.txt"
 import { PermissionNext } from "@/permission/next"
 import { mergeDeep, pipe, sortBy, values } from "remeda"
 import { Global } from "@/global"
@@ -259,6 +261,8 @@ export namespace Agent {
               "flow-storage-architect": "allow",
               "flow-frontend-dev": "allow",
               "flow-workspace-setup": "allow",
+              "flow-evm-writer": "allow",
+              "flow-evm-deploy": "allow",
             },
           }),
           user,
@@ -514,6 +518,70 @@ export namespace Agent {
             },
           },
         },
+        mode: "subagent",
+        native: true,
+      },
+      "flow-evm-writer": {
+        name: "flow-evm-writer",
+        description:
+          "Flow EVM contract writer. Writes Solidity contracts, Hardhat tests, circom circuits, snarkjs ZK toolchain, and TypeScript client code for EVM interactions on Flow EVM. DO NOT modify .cdc files — those are flow-cadence-writer's domain.",
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_EVM_WRITER,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+            bash: {
+              "npx hardhat *": "allow",
+              "npx ts-node *": "allow",
+              "npx snarkjs *": "allow",
+              "snarkjs *": "allow",
+              "npx circom *": "allow",
+              "circom *": "allow",
+              "node *": "allow",
+              "npm install *": "allow",
+              "npm install": "allow",
+              "npm ci": "allow",
+            },
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-evm-deploy": {
+        name: "flow-evm-deploy",
+        description:
+          "Flow EVM deploy agent. Owns compile → deploy → verify for Solidity contracts on Flow EVM. Mandates bytecode check, ABI sanity, round-trip, and gas measurement for every deployment. Use after flow-evm-writer completes contracts.",
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_EVM_DEPLOY,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+            bash: {
+              "npx hardhat *": "allow",
+              "npx ts-node *": "allow",
+              "node *": "allow",
+              "npm install *": "allow",
+              "npm install": "allow",
+              "npm ci": "allow",
+            },
+          }),
+          user,
+        ),
+        options: {},
         mode: "subagent",
         native: true,
       },

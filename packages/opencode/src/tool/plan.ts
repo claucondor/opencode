@@ -858,13 +858,17 @@ export const PlanEnterTool = Tool.define("plan_enter", {
  *   // ["stories/T01-foo.md", "stories/T02-bar-baz.md"]
  */
 export function extractStoryPointers(planContent: string): string[] {
+  const re = /stories\/(T\d+-[a-z0-9-]+\.md)/gi
   const seen = new Set<string>()
-  const regex = /stories\/(T\d+-[a-z0-9-]+\.md)/gi
-  let match: RegExpExecArray | null
-  while ((match = regex.exec(planContent)) !== null) {
-    seen.add(`stories/${match[1].toLowerCase()}`)
+  const out: string[] = []
+  for (const match of planContent.matchAll(re)) {
+    const basename = match[1]
+    const key = basename.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(`stories/${basename}`)
   }
-  return Array.from(seen)
+  return out
 }
 
 export const PlanArchiveTool = Tool.define("plan_archive", {

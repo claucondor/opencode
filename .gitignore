@@ -27,3 +27,14 @@ target
 opencode-dev
 logs/
 *.bun-build
+
+# Claude Code local config
+.claude/
+
+# Planning artifacts (work-in-progress)
+docs/plans/
+
+# Audit / sweep / report intermediate outputs
+*_AUDIT.md
+*_REPORT.md
+*_SAMPLES.txt

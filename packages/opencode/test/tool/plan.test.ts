@@ -3,10 +3,11 @@
  *
  * All assertions are deterministic — no model calls, no filesystem I/O.
  */
-import { describe, expect, test } from "bun:test"
-import { resolveVerificationTimeoutMs } from "../../src/tool/plan"
+import { describe, expect, test, beforeEach, afterEach } from "bun:test"
+import { resolveVerificationTimeoutMs, verificationLockHash, checkVerificationLock } from "../../src/tool/plan"
 import { promises as fs } from "fs"
 import path from "path"
+import os from "os"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -171,5 +172,151 @@ describe("agent.ts — self-verification import", () => {
     const occurrences = (agentTs.match(/PROMPT_FLOW_SELF_VERIFICATION/g) ?? []).length
     // 1 import + 11 usages = 12 total occurrences
     expect(occurrences).toBe(12)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// verificationLockHash — pure hash helper
+// ---------------------------------------------------------------------------
+
+describe("verificationLockHash", () => {
+  test("returns a 64-char hex string (SHA-256)", () => {
+    const h = verificationLockHash({ cmd: "flow test cadence/tests/Foo_test.cdc" })
+    expect(h).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  test("same cmd + same expectedPattern produces same hash (deterministic)", () => {
+    const a = verificationLockHash({ cmd: "flow test", expectedPattern: "PASS" })
+    const b = verificationLockHash({ cmd: "flow test", expectedPattern: "PASS" })
+    expect(a).toBe(b)
+  })
+
+  test("different cmd produces different hash", () => {
+    const a = verificationLockHash({ cmd: "flow test A" })
+    const b = verificationLockHash({ cmd: "flow test B" })
+    expect(a).not.toBe(b)
+  })
+
+  test("different expectedPattern produces different hash", () => {
+    const a = verificationLockHash({ cmd: "flow test", expectedPattern: "PASS" })
+    const b = verificationLockHash({ cmd: "flow test", expectedPattern: "FAIL" })
+    expect(a).not.toBe(b)
+  })
+
+  test("undefined expectedPattern vs empty string differ in hash", () => {
+    // Internal: undefined becomes "" (empty string), which is consistent.
+    const a = verificationLockHash({ cmd: "flow test", expectedPattern: undefined })
+    const b = verificationLockHash({ cmd: "flow test", expectedPattern: "" })
+    // Both stringify to "" for the expectedPattern portion so they should be EQUAL.
+    expect(a).toBe(b)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// checkVerificationLock — lock creation, match, mismatch, fail-open
+//
+// These tests patch Instance.worktree via a temp directory so no actual
+// project FS is touched.
+// ---------------------------------------------------------------------------
+
+describe("checkVerificationLock", () => {
+  let tmpDir: string
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "plan-lock-test-"))
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  // 1. First call creates the lock file
+  test("first call creates the lock file with the expected hash", async () => {
+    const verifyInfo = { cmd: "flow test cadence/tests/Foo_test.cdc", expectedPattern: "PASS" }
+    const result = await checkVerificationLock("T01", verifyInfo, tmpDir)
+    expect(result).toBeNull()
+
+    const lockPath = path.join(tmpDir, ".opencode", ".verification-locks", "T01.sha256")
+    const stored = (await fs.readFile(lockPath, "utf8")).trim()
+    expect(stored).toBe(verificationLockHash(verifyInfo))
+  })
+
+  // 2. Second call with unchanged Command passes
+  test("second call with unchanged Command returns null (proceeds)", async () => {
+    const verifyInfo = { cmd: "flow test cadence/tests/Foo_test.cdc" }
+    // First call — create lock.
+    await checkVerificationLock("T02", verifyInfo, tmpDir)
+    // Second call — same verifyInfo.
+    const result = await checkVerificationLock("T02", verifyInfo, tmpDir)
+    expect(result).toBeNull()
+  })
+
+  // 3. Command modification triggers rejection
+  test("modified Command returns verification_locked error", async () => {
+    await checkVerificationLock("T03", { cmd: "flow test A" }, tmpDir)
+    const result = await checkVerificationLock("T03", { cmd: "flow test B" }, tmpDir)
+    expect(result).not.toBeNull()
+    expect(result!.metadata.error).toBe("verification_locked")
+    expect(result!.title).toContain("T03")
+    expect(result!.output).toContain("protocol violation")
+  })
+
+  // 4. expectedPattern modification triggers rejection
+  test("modified expectedPattern returns verification_locked error", async () => {
+    await checkVerificationLock("T04", { cmd: "flow test", expectedPattern: "PASS" }, tmpDir)
+    const result = await checkVerificationLock("T04", { cmd: "flow test", expectedPattern: "FAIL" }, tmpDir)
+    expect(result).not.toBeNull()
+    expect(result!.metadata.error).toBe("verification_locked")
+  })
+
+  // 5. Timeout-only modification does NOT trigger rejection.
+  // Timeout is excluded from the hash — verificationLockHash only covers cmd+expectedPattern.
+  // Here we verify the lock function sees no change when the caller passes the same
+  // cmd+pattern (Timeout changes only affect readVerificationTimeoutMs, not verifyInfo).
+  test("same cmd+expectedPattern always passes regardless of which Timeout the caller sees", async () => {
+    const verifyInfo = { cmd: "flow test", expectedPattern: "PASS" }
+    await checkVerificationLock("T05", verifyInfo, tmpDir)
+    // Simulate a "second call" with the same cmd/pattern (Timeout change only affects
+    // readVerificationTimeoutMs, not verifyInfo). The lock must not fire.
+    const result = await checkVerificationLock("T05", verifyInfo, tmpDir)
+    expect(result).toBeNull()
+  })
+
+  // 6. Corrupted lock file fails open — re-locks with current hash, no rejection
+  test("corrupted lock file fails open and re-locks", async () => {
+    const verifyInfo = { cmd: "flow test", expectedPattern: "PASS" }
+    // Manually create a corrupt lock file.
+    const locksDir = path.join(tmpDir, ".opencode", ".verification-locks")
+    await fs.mkdir(locksDir, { recursive: true })
+    await fs.writeFile(path.join(locksDir, "T06.sha256"), "not-a-valid-hash!!!@#$", "utf8")
+
+    const result = await checkVerificationLock("T06", verifyInfo, tmpDir)
+    // Should not reject — corrupt lock = fail open.
+    expect(result).toBeNull()
+
+    // The lock should now be overwritten with the correct hash.
+    const stored = (await fs.readFile(path.join(locksDir, "T06.sha256"), "utf8")).trim()
+    expect(stored).toBe(verificationLockHash(verifyInfo))
+  })
+
+  // 7. Lock check is skipped for status: blocked in update_plan — the bypass
+  //    lives in the update_plan caller (status !== "done" skips the whole gate).
+  //    Here we confirm the function itself DOES return an error on mismatch,
+  //    which proves that the if-guard in update_plan is what protects the blocked path.
+  test("lock mismatch returns error when called directly (blocked bypass is in update_plan caller)", async () => {
+    await checkVerificationLock("T07", { cmd: "flow test A" }, tmpDir)
+    const result = await checkVerificationLock("T07", { cmd: "flow test DIFFERENT" }, tmpDir)
+    expect(result).not.toBeNull()
+    expect(result!.metadata.error).toBe("verification_locked")
+  })
+
+  // Bonus: output message contains both hashes
+  test("rejection output contains stored and current hash", async () => {
+    const first = { cmd: "flow test original" }
+    const second = { cmd: "flow test modified" }
+    await checkVerificationLock("T08", first, tmpDir)
+    const result = await checkVerificationLock("T08", second, tmpDir)
+    expect(result!.output).toContain(verificationLockHash(first))
+    expect(result!.output).toContain(verificationLockHash(second))
   })
 })

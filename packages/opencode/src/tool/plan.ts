@@ -1,6 +1,7 @@
 import z from "zod"
 import path from "path"
 import fs from "fs/promises"
+import crypto from "crypto"
 import { Tool } from "./tool"
 import { Question } from "../question"
 import { Session } from "../session"
@@ -161,6 +162,103 @@ async function readVerificationCommand(storyRelPath: string): Promise<Verificati
   const patternMatch = block.match(/^ExpectedPattern:\s*(.+)$/m)
   const expectedPattern = patternMatch && patternMatch[1] ? patternMatch[1].trim() : undefined
   return { cmd, expectedPattern }
+}
+
+/**
+ * Compute the SHA-256 hex digest for a VerificationCommand.
+ * Only Command + expectedPattern are hashed — Timeout is intentionally excluded
+ * so that legit timeout tuning does not violate the lock.
+ *
+ * Exported so it can be unit-tested without filesystem I/O.
+ */
+export function verificationLockHash(verifyInfo: VerificationCommand): string {
+  const input = `${verifyInfo.cmd}\n${verifyInfo.expectedPattern ?? ""}`
+  return crypto.createHash("sha256").update(input, "utf8").digest("hex")
+}
+
+/**
+ * Check or create the verification lock for a task.
+ *
+ * - If no lock file exists: write one with the current hash and return null (proceed).
+ * - If a lock file exists and the hash matches: return null (proceed).
+ * - If a lock file exists and the hash differs: return an error result object.
+ * - If the lock file is unreadable/corrupt: log a warning, overwrite with current hash, return null.
+ *
+ * @param taskId   - Task identifier, e.g. "T02". Used for the lock filename and error messages.
+ * @param verifyInfo - Already-parsed VerificationCommand (cmd + optional expectedPattern).
+ * @param worktree - Optional override for the project root. Defaults to Instance.worktree.
+ *                   Pass an explicit path in unit tests to avoid needing a live Instance context.
+ * @returns null on success, or a tool-result-shaped object on mismatch.
+ */
+export async function checkVerificationLock(
+  taskId: string,
+  verifyInfo: VerificationCommand,
+  worktree?: string,
+): Promise<{ title: string; output: string; metadata: Record<string, unknown> } | null> {
+  const root = worktree ?? Instance.worktree
+  const locksDir = path.join(root, ".opencode", ".verification-locks")
+  const lockFile = path.join(locksDir, `${taskId}.sha256`)
+  const currentHash = verificationLockHash(verifyInfo)
+
+  let storedHash: string | null = null
+  try {
+    const raw = await fs.readFile(lockFile, "utf8")
+    const candidate = raw.trim()
+    // Validate that the stored value looks like a SHA-256 hex digest (64 hex chars).
+    // Anything else is treated as corrupt — fail open with a re-lock.
+    if (/^[0-9a-f]{64}$/.test(candidate)) {
+      storedHash = candidate
+    } else {
+      console.warn(
+        `[verification-lock] Lock file for ${taskId} contains invalid content (not a hex SHA-256). ` +
+          `Treating as corrupt — re-locking with current hash.`,
+      )
+      storedHash = null
+    }
+  } catch (err: unknown) {
+    // ENOENT → no lock yet (expected on first call).
+    // Any other error → treat as corrupt, fail open with re-lock.
+    const code = (err as NodeJS.ErrnoException).code
+    if (code !== "ENOENT") {
+      console.warn(
+        `[verification-lock] Could not read lock file for ${taskId} (${code ?? String(err)}). ` +
+          `Re-locking with current hash.`,
+      )
+    }
+    storedHash = null
+  }
+
+  if (storedHash === null) {
+    // First call (or corrupt lock): write the lock and proceed.
+    await fs.mkdir(locksDir, { recursive: true })
+    await fs.writeFile(lockFile, currentHash, "utf8")
+    return null
+  }
+
+  if (storedHash === currentHash) {
+    return null
+  }
+
+  // Hash mismatch — reject.
+  return {
+    title: `update_plan rejected: ## Verification Command was modified for ${taskId}`,
+    output:
+      `update_plan rejected: the Verification section's Command (or expectedPattern) for ${taskId} ` +
+      `was modified since this task was first verified.\n\n` +
+      `Story Verification is an immutable acceptance contract from the orchestrator's side. ` +
+      `Rewriting it to make verification pass is a protocol violation.\n\n` +
+      `If the Command is genuinely wrong, escalate to the user with the failing output. ` +
+      `The lock file lives at .opencode/.verification-locks/${taskId}.sha256 ` +
+      `and only the user should remove it.\n\n` +
+      `Expected (locked) hash: ${storedHash}\n` +
+      `Current hash:           ${currentHash}\n`,
+    metadata: {
+      task_id: taskId,
+      error: "verification_locked",
+      stored_hash: storedHash,
+      current_hash: currentHash,
+    },
+  }
 }
 
 /**
@@ -469,6 +567,11 @@ export const UpdatePlanTool = Tool.define("update_plan", {
 
         const verifyInfo = await readVerificationCommand(storyRelPath)
         if (verifyInfo) {
+          // Lock gate — reject if Command or expectedPattern was mutated since
+          // the first time this task was verified.
+          const lockResult = await checkVerificationLock(params.task_id, verifyInfo)
+          if (lockResult) return lockResult
+
           const timeoutMs = await readVerificationTimeoutMs(storyRelPath)
           const proc = Bun.spawn(["bash", "-c", verifyInfo.cmd], {
             cwd: Instance.worktree,

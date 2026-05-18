@@ -846,6 +846,27 @@ export const PlanEnterTool = Tool.define("plan_enter", {
   },
 })
 
+/**
+ * Extract story file pointers from PLAN.md content.
+ *
+ * Matches any occurrence of `stories/T<digits>-<slug>.md` where slug is
+ * lowercase letters, digits, and hyphens.  Case-insensitive on the slug.
+ * Returns a deduplicated list of the matched relative paths.
+ *
+ * @example
+ *   extractStoryPointers("→ stories/T01-foo.md\n[T02](stories/T02-bar-baz.md)")
+ *   // ["stories/T01-foo.md", "stories/T02-bar-baz.md"]
+ */
+export function extractStoryPointers(planContent: string): string[] {
+  const seen = new Set<string>()
+  const regex = /stories\/(T\d+-[a-z0-9-]+\.md)/gi
+  let match: RegExpExecArray | null
+  while ((match = regex.exec(planContent)) !== null) {
+    seen.add(`stories/${match[1].toLowerCase()}`)
+  }
+  return Array.from(seen)
+}
+
 export const PlanArchiveTool = Tool.define("plan_archive", {
   description:
     "Archive the current iteration's PLAN.md, stories/, and audit-findings.md " +
@@ -887,15 +908,44 @@ export const PlanArchiveTool = Tool.define("plan_archive", {
     const moved: string[] = []
 
     const planPath = path.join(plansDir, "PLAN.md")
+    let planContent = ""
     if (await Bun.file(planPath).exists()) {
+      planContent = await Bun.file(planPath).text()
       await fs.rename(planPath, path.join(targetDir, "PLAN.md"))
       moved.push("PLAN.md")
     }
 
-    const storiesPath = path.join(plansDir, "stories")
-    if (await Bun.file(storiesPath).exists()) {
-      await fs.rename(storiesPath, path.join(targetDir, "stories"))
-      moved.push("stories/")
+    // Selective story archiving — only move files referenced by the archived PLAN.md.
+    // Unreferenced stories in live stories/ belong to future iterations and are left alone.
+    const storiesSourceDir = path.join(plansDir, "stories")
+    const storiesTargetDir = path.join(targetDir, "stories")
+    const movedStoryFiles: string[] = []
+
+    if (planContent) {
+      const pointers = extractStoryPointers(planContent)
+      if (pointers.length > 0) {
+        await fs.mkdir(storiesTargetDir, { recursive: true })
+        for (const pointer of pointers) {
+          const basename = path.basename(pointer)
+          const src = path.join(storiesSourceDir, basename)
+          if (await Bun.file(src).exists()) {
+            await fs.rename(src, path.join(storiesTargetDir, basename))
+            movedStoryFiles.push(pointer)
+            moved.push(pointer)
+          } else {
+            console.warn(
+              `[plan_archive] orphan pointer in PLAN.md: ${pointer} — file not found on disk, skipping`,
+            )
+          }
+        }
+        // If live stories/ is now empty, remove it; otherwise leave it (unreferenced files stay).
+        const remaining = await fs.readdir(storiesSourceDir).catch(() => [] as string[])
+        if (remaining.length === 0) {
+          await fs.rmdir(storiesSourceDir).catch(() => {
+            // non-fatal — directory may have already been removed or contain hidden files
+          })
+        }
+      }
     }
 
     const auditPath = path.join(Instance.worktree, ".opencode/reports/audit-findings.md")
@@ -915,6 +965,24 @@ export const PlanArchiveTool = Tool.define("plan_archive", {
         output: "No PLAN.md, no stories/, no audit-findings.md found in this project.",
         metadata,
       }
+    }
+
+    // Append archived story file list to ITERATION_NOTES.md
+    const iterationNotesPath = path.join(targetDir, "ITERATION_NOTES.md")
+    const archivedStorySection =
+      `\n## Archived story files\n\n` +
+      (movedStoryFiles.length > 0
+        ? movedStoryFiles.map((f) => `- ${f}`).join("\n") +
+          `\n\n_${movedStoryFiles.length} story file(s) moved from live stories/ (referenced in PLAN.md)._\n`
+        : `_(none — PLAN.md contained no story pointers)_\n`)
+
+    const existingNotes = await Bun.file(iterationNotesPath)
+      .text()
+      .catch(() => "")
+    if (existingNotes) {
+      await Bun.write(iterationNotesPath, existingNotes + archivedStorySection)
+    } else {
+      await Bun.write(iterationNotesPath, archivedStorySection)
     }
 
     const metadata: { version: string; archived: string[]; archive_dir?: string } = {

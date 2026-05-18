@@ -4,7 +4,7 @@
  * All assertions are deterministic — no model calls, no filesystem I/O.
  */
 import { describe, expect, test, beforeEach, afterEach } from "bun:test"
-import { resolveVerificationTimeoutMs, verificationLockHash, checkVerificationLock } from "../../src/tool/plan"
+import { resolveVerificationTimeoutMs, verificationLockHash, checkVerificationLock, extractStoryPointers } from "../../src/tool/plan"
 import { promises as fs } from "fs"
 import path from "path"
 import os from "os"
@@ -318,5 +318,227 @@ describe("checkVerificationLock", () => {
     const result = await checkVerificationLock("T08", second, tmpDir)
     expect(result!.output).toContain(verificationLockHash(first))
     expect(result!.output).toContain(verificationLockHash(second))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// extractStoryPointers — regex coverage
+// ---------------------------------------------------------------------------
+
+describe("extractStoryPointers — regex coverage", () => {
+  test("extracts pointer from arrow notation", () => {
+    const content = "→ stories/T01-foo.md"
+    expect(extractStoryPointers(content)).toEqual(["stories/t01-foo.md"])
+  })
+
+  test("extracts pointer from markdown link notation", () => {
+    const content = "[T02](stories/T02-bar-baz.md)"
+    expect(extractStoryPointers(content)).toEqual(["stories/t02-bar-baz.md"])
+  })
+
+  test("extracts multiple pointers from PLAN.md-style phase list", () => {
+    const content = [
+      "### Phase 1",
+      "- [ ] T01 · flow-cadence-writer · Initialize → stories/T01-workspace-setup.md",
+      "- [ ] T02 · flow-cadence-writer · Write contract → stories/T02-commit-reveal.md",
+      "### Phase 2",
+      "- [ ] T03 · flow-cadence-deploy · Deploy → stories/T03-deploy-emulator.md",
+    ].join("\n")
+    const pointers = extractStoryPointers(content)
+    expect(pointers).toHaveLength(3)
+    expect(pointers).toContain("stories/t01-workspace-setup.md")
+    expect(pointers).toContain("stories/t02-commit-reveal.md")
+    expect(pointers).toContain("stories/t03-deploy-emulator.md")
+  })
+
+  test("deduplicates identical pointers", () => {
+    const content = "stories/T01-foo.md\nstories/T01-foo.md\nstories/T01-foo.md"
+    const pointers = extractStoryPointers(content)
+    expect(pointers).toHaveLength(1)
+    expect(pointers[0]).toBe("stories/t01-foo.md")
+  })
+
+  test("normalises pointer to lowercase", () => {
+    const content = "stories/T01-FOO-Bar.md"
+    expect(extractStoryPointers(content)).toEqual(["stories/t01-foo-bar.md"])
+  })
+
+  test("handles slugs with digits and hyphens", () => {
+    const content = "stories/T10-zk-l2-verify.md"
+    expect(extractStoryPointers(content)).toEqual(["stories/t10-zk-l2-verify.md"])
+  })
+
+  test("returns empty array for content with no pointers", () => {
+    expect(extractStoryPointers("# PLAN.md\n\nNo stories referenced here.")).toEqual([])
+  })
+
+  test("returns empty array for empty string", () => {
+    expect(extractStoryPointers("")).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// plan_archive — selective story archiving (filesystem tests)
+// ---------------------------------------------------------------------------
+
+// Minimal reproduction helpers — we test the filesystem behaviour driven by
+// extractStoryPointers + the archive rename logic directly via the exported
+// helper.  Full PlanArchiveTool integration would require Instance.worktree
+// stubbing which is out of scope here; we test the pure helper extensively
+// above and the FS interactions below via a thin integration layer.
+
+/** Builds a PLAN.md snippet referencing the given story slugs. */
+function buildPlanMd(slugs: string[]): string {
+  const phases = slugs
+    .map((s, i) => `- [ ] T${String(i + 1).padStart(2, "0")} · flow-cadence-writer · desc → stories/T${String(i + 1).padStart(2, "0")}-${s}.md`)
+    .join("\n")
+  return `# Plan: Test\n\n## Phases\n\n### Phase 1\n${phases}\n`
+}
+
+describe("plan_archive — selective story archiving (filesystem-level)", () => {
+  let tmpDir: string
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "plan-archive-test-"))
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  // Helper: simulate the selective-move logic used inside PlanArchiveTool
+  async function runSelectiveMove(
+    planContent: string,
+    plansDir: string,
+    targetDir: string,
+  ): Promise<{ moved: string[]; orphans: string[] }> {
+    await fs.mkdir(targetDir, { recursive: true })
+    const storiesSourceDir = path.join(plansDir, "stories")
+    const storiesTargetDir = path.join(targetDir, "stories")
+    const moved: string[] = []
+    const orphans: string[] = []
+
+    const pointers = extractStoryPointers(planContent)
+    if (pointers.length > 0) {
+      await fs.mkdir(storiesTargetDir, { recursive: true })
+      for (const pointer of pointers) {
+        const basename = path.basename(pointer)
+        const src = path.join(storiesSourceDir, basename)
+        try {
+          await fs.access(src)
+          await fs.rename(src, path.join(storiesTargetDir, basename))
+          moved.push(pointer)
+        } catch {
+          orphans.push(pointer)
+        }
+      }
+    }
+    return { moved, orphans }
+  }
+
+  // 1. Standard archive: 2 referenced files + 1 unreferenced extra
+  test("moves only referenced story files; leaves unreferenced file in live stories/", async () => {
+    const plansDir = path.join(tmpDir, ".opencode", "plans")
+    const storiesDir = path.join(plansDir, "stories")
+    await fs.mkdir(storiesDir, { recursive: true })
+
+    const planContent = buildPlanMd(["workspace-setup", "commit-reveal"])
+    // Write the 2 referenced stories
+    await fs.writeFile(path.join(storiesDir, "t01-workspace-setup.md"), "# T01")
+    await fs.writeFile(path.join(storiesDir, "t02-commit-reveal.md"), "# T02")
+    // Write 1 unreferenced (v2 draft)
+    await fs.writeFile(path.join(storiesDir, "t03-future-feature.md"), "# T03 future")
+
+    const targetDir = path.join(plansDir, "archive", "v1")
+    const { moved, orphans } = await runSelectiveMove(planContent, plansDir, targetDir)
+
+    expect(moved).toHaveLength(2)
+    expect(orphans).toHaveLength(0)
+
+    // Referenced files are in archive
+    const archivedFiles = await fs.readdir(path.join(targetDir, "stories"))
+    expect(archivedFiles).toContain("t01-workspace-setup.md")
+    expect(archivedFiles).toContain("t02-commit-reveal.md")
+
+    // Unreferenced file stays in live stories/
+    const liveFiles = await fs.readdir(storiesDir)
+    expect(liveFiles).toContain("t03-future-feature.md")
+    expect(liveFiles).not.toContain("t01-workspace-setup.md")
+    expect(liveFiles).not.toContain("t02-commit-reveal.md")
+  })
+
+  // 2. Orphan pointer: PLAN.md references 2 stories, only 1 exists on disk
+  test("orphan pointer is reported; one existing file is moved; archive completes", async () => {
+    const plansDir = path.join(tmpDir, ".opencode", "plans")
+    const storiesDir = path.join(plansDir, "stories")
+    await fs.mkdir(storiesDir, { recursive: true })
+
+    const planContent = buildPlanMd(["workspace-setup", "missing-story"])
+    await fs.writeFile(path.join(storiesDir, "t01-workspace-setup.md"), "# T01")
+    // t02-missing-story.md intentionally NOT written
+
+    const targetDir = path.join(plansDir, "archive", "v1")
+    const { moved, orphans } = await runSelectiveMove(planContent, plansDir, targetDir)
+
+    expect(moved).toHaveLength(1)
+    expect(orphans).toHaveLength(1)
+    expect(orphans[0]).toContain("missing-story")
+
+    const archivedFiles = await fs.readdir(path.join(targetDir, "stories"))
+    expect(archivedFiles).toContain("t01-workspace-setup.md")
+    expect(archivedFiles).not.toContain("t02-missing-story.md")
+  })
+
+  // 3. Empty PLAN.md: no story pointers; stories/ left untouched
+  test("empty PLAN.md (no pointers) leaves live stories/ untouched", async () => {
+    const plansDir = path.join(tmpDir, ".opencode", "plans")
+    const storiesDir = path.join(plansDir, "stories")
+    await fs.mkdir(storiesDir, { recursive: true })
+
+    await fs.writeFile(path.join(storiesDir, "t01-something.md"), "# T01")
+
+    const planContent = "# Plan: Empty\n\n## Summary\nNo phases yet.\n"
+    const targetDir = path.join(plansDir, "archive", "v1")
+    const { moved, orphans } = await runSelectiveMove(planContent, plansDir, targetDir)
+
+    expect(moved).toHaveLength(0)
+    expect(orphans).toHaveLength(0)
+
+    // Live stories/ should still have its file
+    const liveFiles = await fs.readdir(storiesDir)
+    expect(liveFiles).toContain("t01-something.md")
+
+    // Archive stories/ should NOT have been created
+    await expect(fs.access(path.join(targetDir, "stories"))).rejects.toThrow()
+  })
+
+  // 5. ITERATION_NOTES.md append: prior content is preserved
+  test("ITERATION_NOTES.md append does not overwrite prior content", async () => {
+    const targetDir = path.join(tmpDir, "archive", "v1")
+    await fs.mkdir(targetDir, { recursive: true })
+
+    const priorContent = "# Iteration Notes v1\n\n## Shipped\n- CommitReveal.cdc\n"
+    const notesPath = path.join(targetDir, "ITERATION_NOTES.md")
+    await fs.writeFile(notesPath, priorContent)
+
+    // Simulate the append logic from PlanArchiveTool
+    const movedStoryFiles = ["stories/t01-workspace-setup.md", "stories/t02-commit-reveal.md"]
+    const archivedStorySection =
+      `\n## Archived story files\n\n` +
+      movedStoryFiles.map((f) => `- ${f}`).join("\n") +
+      `\n\n_${movedStoryFiles.length} story file(s) moved from live stories/ (referenced in PLAN.md)._\n`
+
+    const existingNotes = await fs.readFile(notesPath, "utf8").catch(() => "")
+    await fs.writeFile(notesPath, existingNotes + archivedStorySection)
+
+    const result = await fs.readFile(notesPath, "utf8")
+    // Prior content is still there
+    expect(result).toContain("## Shipped")
+    expect(result).toContain("CommitReveal.cdc")
+    // Appended section is present
+    expect(result).toContain("## Archived story files")
+    expect(result).toContain("stories/t01-workspace-setup.md")
+    expect(result).toContain("stories/t02-commit-reveal.md")
+    expect(result).toContain("2 story file(s) moved")
   })
 })

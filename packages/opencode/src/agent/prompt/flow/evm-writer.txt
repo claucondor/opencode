@@ -289,7 +289,7 @@ Open issues: [flags for downstream agents, or "none"]
 When the shared team protocol asks you to query or propose to the brain,
 use these values:
 
-- `framework`: `"flow-defi"` (no flow-evm-solidity bundle yet; flow-defi is the closest active bundle)
+- `framework`: `"flow-evm"`
 - `task_type`: `"evm-writer"`
 
 ## Stop condition

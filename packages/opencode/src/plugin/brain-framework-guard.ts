@@ -1,43 +1,38 @@
 import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { Log } from "../util/log"
+import { FRAMEWORK_VALUES } from "../tool/brain"
 
 const log = Log.create({ service: "plugin.brain-framework-guard" })
 
 /**
- * Canonical brain framework allowlist. Mirrors the table in
- * agent/prompt/flow/_shared/team-protocol.txt. Keep them in sync.
+ * Canonical brain framework allowlist, derived from the single source of
+ * truth in tool/brain.ts. Importing FRAMEWORK_VALUES means the allowlist
+ * and the z.enum stay in sync at compile time — drift becomes a typecheck
+ * error, not a silent runtime rejection.
  *
- * Skill names like "cadence-testing" are NOT framework values — agents
- * have repeatedly defaulted to the skill name when proposing, polluting
- * the corpus with un-searchable buckets. This guard rejects any framework
- * value outside the allowlist at the call site, before the request leaves
- * opencode for the brain backend.
+ * Skill names are NOT framework values — agents have repeatedly defaulted
+ * to a skill name when proposing, polluting the corpus with un-searchable
+ * buckets. This guard rejects any framework value outside the allowlist at
+ * the call site, before the request leaves opencode for the brain backend.
  */
-const VALID_FRAMEWORKS: ReadonlySet<string> = new Set([
-  "cadence-lang",
-  "cadence-cdc",
-  "cadence-tokens",
-  "cadence-deploy",
-  "cadence-audit",
-  "cadence-cu",
-  "cadence-cross-vm",
-  "cadence-economics",
-  "fcl-react",
-  "flow-cli",
-])
+export const VALID_FRAMEWORKS: ReadonlySet<string> = new Set(FRAMEWORK_VALUES)
 
 /**
- * Common skill-name → framework mappings, surfaced in the error message
- * to redirect the agent without a second round-trip. Extend as new
- * skill/framework pairs cause the same confusion.
+ * Maps SKILL NAMES that agents sometimes type by mistake to the correct
+ * framework value. Keys MUST NOT be valid framework values — if a key is
+ * also a valid framework, the hint is misleading (the agent typed a valid
+ * framework and the guard would have accepted it anyway; adding a "redirect"
+ * for it implies it was wrong, which is false and harmful).
+ *
+ * Rule: every key here must satisfy !VALID_FRAMEWORKS.has(key).
+ * Extend as new skill-name → framework confusions appear in production.
  */
-const SKILL_TO_FRAMEWORK_HINT: Record<string, string> = {
-  "cadence-testing": "cadence-cdc",
+export const SKILL_TO_FRAMEWORK_HINT: Record<string, string> = {
   "cadence-scaffold": "cadence-lang",
   "flow-react-sdk": "fcl-react",
   "flow-project-setup": "flow-cli",
-  "flow-defi": "cadence-economics",
-  "flow-tokenomics": "cadence-economics",
+  "flow-dev-setup": "flow-cli",
+  "cadence-randomness": "cadence-lang",
 }
 
 export async function BrainFrameworkGuardPlugin(_input: PluginInput): Promise<Hooks> {

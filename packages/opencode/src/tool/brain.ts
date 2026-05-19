@@ -38,11 +38,14 @@ const RunStep = z.object({
 
 // Fixed enum — agents cannot invent new frameworks.
 // Each value maps to a specific agent role and filters the training dataset.
-const Framework = z.enum([
+// Exported so plugin/brain-framework-guard.ts can import this as the single
+// source of truth for the allowlist. Drift between the two becomes a typecheck
+// error rather than a silent runtime rejection.
+export const FRAMEWORK_VALUES = [
   // Cadence language & contract patterns
   "cadence-lang",       // general contracts, syntax, resources, entitlements, capabilities
   "cadence-tokens",     // FT/NFT standards, MetadataViews, royalties, vault patterns
-  "cadence-audit",   // security audits, access control flaws, red-team exploits
+  "cadence-audit",      // security audits, access control flaws, red-team exploits
   "cadence-storage",    // resource layout, storage paths, CU-efficient design
   "cadence-cross-vm",   // Cadence ↔ EVM boundary: COA, ABI encoding, dryCall
   // Testing
@@ -61,7 +64,9 @@ const Framework = z.enum([
   "flow-tokenomics",    // token economics: TGE, veToken, vesting, supply schedules, governance
   // Orchestration
   "flow-orchestration", // team topology patterns: agent combinations, sequencing, coordination
-])
+] as const
+
+const Framework = z.enum(FRAMEWORK_VALUES)
 
 export const BrainSearchTool = Tool.define("brain_search", {
   description:

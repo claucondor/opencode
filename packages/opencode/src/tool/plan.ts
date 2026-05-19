@@ -1006,11 +1006,11 @@ export function extractStoryPointers(planContent: string): string[] {
 
 export const PlanArchiveTool = Tool.define("plan_archive", {
   description:
-    "Archive the current iteration's PLAN.md, stories/, and audit-findings.md " +
-    "to .opencode/plans/archive/v<N>/. Auto-picks the next sequential version " +
-    "if not specified. Use when state-detection finds a prior plan that should " +
-    "be snapshotted before drafting v<N+1>. Refuses to overwrite an existing " +
-    "archive — pick a different version or clean up first.",
+    "Archive the current iteration's PLAN.md, ALL stories/, ALL verification-locks, " +
+    "and audit-findings.md to .opencode/plans/archive/v<N>/. Auto-picks the next " +
+    "sequential version if not specified. Sweeps everything — no selective filtering. " +
+    "After the call, live stories/ and .verification-locks/ are empty or removed so " +
+    "the next iteration starts clean. Refuses to overwrite an existing archive.",
   parameters: z.object({
     version: z
       .string()
@@ -1044,6 +1044,7 @@ export const PlanArchiveTool = Tool.define("plan_archive", {
     await fs.mkdir(targetDir, { recursive: true })
     const moved: string[] = []
 
+    // --- PLAN.md ---
     const planPath = path.join(plansDir, "PLAN.md")
     let planContent = ""
     if (await Bun.file(planPath).exists()) {
@@ -1052,39 +1053,100 @@ export const PlanArchiveTool = Tool.define("plan_archive", {
       moved.push("PLAN.md")
     }
 
-    // Selective story archiving — only move files referenced by the archived PLAN.md.
-    // Unreferenced stories in live stories/ belong to future iterations and are left alone.
+    // --- Stories: sweep ALL files in live stories/ regardless of PLAN.md references ---
+    // Prior behaviour (8698b7ce3) only moved files referenced in PLAN.md so that
+    // pre-drafted v<N+1> stories would not be swept into the prior archive.  That
+    // optimisation was invalidated by task-ID reuse: T01-T0N in v<N+1> always
+    // collides with the stale v<N> verification locks.  The new contract is:
+    //   archive first → then draft v<N+1> stories.
+    // Pre-drafting in live stories/ while a prior iteration is still open is no
+    // longer supported — all files found at archive time go into the archive.
     const storiesSourceDir = path.join(plansDir, "stories")
     const storiesTargetDir = path.join(targetDir, "stories")
-    const movedStoryFiles: string[] = []
 
-    if (planContent) {
-      const pointers = extractStoryPointers(planContent)
-      if (pointers.length > 0) {
-        await fs.mkdir(storiesTargetDir, { recursive: true })
-        for (const pointer of pointers) {
-          const basename = path.basename(pointer)
-          const src = path.join(storiesSourceDir, basename)
-          if (await Bun.file(src).exists()) {
-            await fs.rename(src, path.join(storiesTargetDir, basename))
-            movedStoryFiles.push(pointer)
-            moved.push(pointer)
-          } else {
-            console.warn(
-              `[plan_archive] orphan pointer in PLAN.md: ${pointer} — file not found on disk, skipping`,
-            )
-          }
+    // Categorise stories for ITERATION_NOTES reporting (helper is still useful).
+    const planPointers = new Set(extractStoryPointers(planContent).map((p) => path.basename(p)))
+    const referencedStories: string[] = []
+    const orphanStories: string[] = []    // on disk but not in PLAN.md
+    const orphanPointers: string[] = []   // in PLAN.md but missing on disk
+
+    const allStoryFiles = await fs.readdir(storiesSourceDir).catch(() => [] as string[])
+    if (allStoryFiles.length > 0) {
+      await fs.mkdir(storiesTargetDir, { recursive: true })
+      for (const filename of allStoryFiles) {
+        const src = path.join(storiesSourceDir, filename)
+        await fs.rename(src, path.join(storiesTargetDir, filename))
+        const pointer = `stories/${filename}`
+        moved.push(pointer)
+        if (planPointers.has(filename)) {
+          referencedStories.push(pointer)
+        } else {
+          orphanStories.push(pointer)
         }
-        // If live stories/ is now empty, remove it; otherwise leave it (unreferenced files stay).
-        const remaining = await fs.readdir(storiesSourceDir).catch(() => [] as string[])
-        if (remaining.length === 0) {
-          await fs.rmdir(storiesSourceDir).catch(() => {
-            // non-fatal — directory may have already been removed or contain hidden files
-          })
+      }
+      // Identify pointers in PLAN.md that had no matching file on disk.
+      for (const basename of planPointers) {
+        if (!allStoryFiles.includes(basename)) {
+          orphanPointers.push(`stories/${basename}`)
         }
+      }
+      // Remove now-empty live stories/ dir (best-effort).
+      await fs.rmdir(storiesSourceDir).catch(() => {
+        // non-fatal — hidden files or race; next iteration recreates it
+      })
+    } else {
+      // No files on disk; still collect orphan pointers for reporting.
+      for (const basename of planPointers) {
+        orphanPointers.push(`stories/${basename}`)
       }
     }
 
+    // --- Verification locks: sweep ALL files in .verification-locks/ ---
+    // These are keyed by task ID (T01.sha256 / T01.fields.json) and are never
+    // versioned.  If not swept they collide with the next iteration's same IDs
+    // and cause update_plan to reject v<N+1> stories on a stale hash mismatch.
+    const locksSourceDir = path.join(Instance.worktree, ".opencode", ".verification-locks")
+    const locksTargetDir = path.join(targetDir, ".verification-locks")
+    const archivedLockTaskIds: string[] = []   // T01, T02, … (deduplicated)
+    const legacyLocks: string[] = []           // sha256 without sidecar
+    const orphanLocks: string[] = []           // locks whose task ID not in PLAN.md
+
+    const allLockFiles = await fs.readdir(locksSourceDir).catch(() => [] as string[])
+    if (allLockFiles.length > 0) {
+      await fs.mkdir(locksTargetDir, { recursive: true })
+      const seenTaskIds = new Set<string>()
+      for (const filename of allLockFiles) {
+        const src = path.join(locksSourceDir, filename)
+        await fs.rename(src, path.join(locksTargetDir, filename))
+        moved.push(`.verification-locks/${filename}`)
+        // Collect unique task IDs (strip .sha256 / .fields.json suffix).
+        const taskId = filename.replace(/\.(sha256|fields\.json)$/, "")
+        if (!seenTaskIds.has(taskId)) {
+          seenTaskIds.add(taskId)
+          archivedLockTaskIds.push(taskId)
+          // Classify as orphan lock if taskId not referenced in any story pointer.
+          // planPointers contains basenames like "T01-foo.md"; extract the T-prefix.
+          const matchedByPlan = [...planPointers].some((b) => b.startsWith(`${taskId}-`) || b === `${taskId}.md`)
+          if (!matchedByPlan) {
+            orphanLocks.push(taskId)
+          }
+        }
+      }
+      // Flag task IDs that have a sha256 but no sidecar (pre-b94bcde32 legacy).
+      for (const taskId of archivedLockTaskIds) {
+        const hasSha256 = allLockFiles.includes(`${taskId}.sha256`)
+        const hasSidecar = allLockFiles.includes(`${taskId}.fields.json`)
+        if (hasSha256 && !hasSidecar) {
+          legacyLocks.push(taskId)
+        }
+      }
+      // Remove now-empty live locks/ dir (best-effort).
+      await fs.rmdir(locksSourceDir).catch(() => {
+        // non-fatal — hidden files or race; next iteration recreates it
+      })
+    }
+
+    // --- Audit findings (copy, not move) ---
     const auditPath = path.join(Instance.worktree, ".opencode/reports/audit-findings.md")
     if (await Bun.file(auditPath).exists()) {
       await fs.copyFile(auditPath, path.join(targetDir, "audit-findings.md"))
@@ -1099,28 +1161,55 @@ export const PlanArchiveTool = Tool.define("plan_archive", {
       }
       return {
         title: "Nothing to archive",
-        output: "No PLAN.md, no stories/, no audit-findings.md found in this project.",
+        output: "No PLAN.md, no stories/, no .verification-locks/, no audit-findings.md found.",
         metadata,
       }
     }
 
-    // Append archived story file list to ITERATION_NOTES.md
-    const iterationNotesPath = path.join(targetDir, "ITERATION_NOTES.md")
-    const archivedStorySection =
-      `\n## Archived story files\n\n` +
-      (movedStoryFiles.length > 0
-        ? movedStoryFiles.map((f) => `- ${f}`).join("\n") +
-          `\n\n_${movedStoryFiles.length} story file(s) moved from live stories/ (referenced in PLAN.md)._\n`
-        : `_(none — PLAN.md contained no story pointers)_\n`)
+    // --- Build structured ## Archived state section for ITERATION_NOTES.md ---
+    const lines: string[] = ["\n## Archived state\n"]
 
+    lines.push("### Stories referenced in PLAN.md")
+    if (referencedStories.length > 0) {
+      referencedStories.forEach((f) => lines.push(`- ${f}`))
+    } else {
+      lines.push("- (none)")
+    }
+
+    lines.push("\n### Stories archived as orphans (on disk but not in PLAN.md)")
+    if (orphanStories.length > 0) {
+      orphanStories.forEach((f) => lines.push(`- ${f}`))
+    } else {
+      lines.push("- (none)")
+    }
+
+    lines.push("\n### Orphan pointers in PLAN.md (referenced but missing on disk)")
+    if (orphanPointers.length > 0) {
+      orphanPointers.forEach((f) => lines.push(`- ${f} ⚠️ file was missing`))
+    } else {
+      lines.push("- (none)")
+    }
+
+    lines.push("\n### Verification locks archived")
+    if (archivedLockTaskIds.length > 0) {
+      archivedLockTaskIds.forEach((id) => {
+        const isOrphan = orphanLocks.includes(id) ? " (orphan — task ID not in PLAN.md)" : ""
+        const isLegacy = legacyLocks.includes(id) ? " (legacy — sha256 only, no sidecar)" : ""
+        lines.push(`- ${id}${isOrphan}${isLegacy}`)
+      })
+    } else {
+      lines.push("- (none)")
+    }
+    lines.push("")
+
+    const archivedStateSection = lines.join("\n")
+
+    // Append to ITERATION_NOTES.md (planner may have written content before calling plan_archive).
+    const iterationNotesPath = path.join(targetDir, "ITERATION_NOTES.md")
     const existingNotes = await Bun.file(iterationNotesPath)
       .text()
       .catch(() => "")
-    if (existingNotes) {
-      await Bun.write(iterationNotesPath, existingNotes + archivedStorySection)
-    } else {
-      await Bun.write(iterationNotesPath, archivedStorySection)
-    }
+    await Bun.write(iterationNotesPath, existingNotes + archivedStateSection)
 
     const metadata: { version: string; archived: string[]; archive_dir?: string } = {
       version,

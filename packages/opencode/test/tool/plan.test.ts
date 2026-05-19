@@ -636,14 +636,14 @@ describe("extractStoryPointers — regex coverage", () => {
 })
 
 // ---------------------------------------------------------------------------
-// plan_archive — selective story archiving (filesystem tests)
+// plan_archive — sweep-all story + lock archiving (filesystem tests)
 // ---------------------------------------------------------------------------
 
 // Minimal reproduction helpers — we test the filesystem behaviour driven by
-// extractStoryPointers + the archive rename logic directly via the exported
-// helper.  Full PlanArchiveTool integration would require Instance.worktree
-// stubbing which is out of scope here; we test the pure helper extensively
-// above and the FS interactions below via a thin integration layer.
+// extractStoryPointers + the archive sweep logic directly.  Full PlanArchiveTool
+// integration would require Instance.worktree stubbing which is out of scope here;
+// we test the pure helper extensively above and the FS interactions below via a
+// thin integration layer that mirrors the tool's sweep-all implementation.
 
 /** Builds a PLAN.md snippet referencing the given story slugs. */
 function buildPlanMd(slugs: string[]): string {
@@ -653,7 +653,91 @@ function buildPlanMd(slugs: string[]): string {
   return `# Plan: Test\n\n## Phases\n\n### Phase 1\n${phases}\n`
 }
 
-describe("plan_archive — selective story archiving (filesystem-level)", () => {
+/**
+ * Simulate the sweep-all archive logic used inside PlanArchiveTool.
+ * Mirrors the production implementation: moves ALL files from storiesDir
+ * and ALL files from locksDir into targetDir sub-folders, categorising
+ * each for ITERATION_NOTES reporting.
+ */
+async function runSweepArchive(
+  planContent: string,
+  plansDir: string,
+  locksSourceDir: string,
+  targetDir: string,
+): Promise<{
+  referencedStories: string[]
+  orphanStories: string[]
+  orphanPointers: string[]
+  archivedLockTaskIds: string[]
+  orphanLocks: string[]
+  legacyLocks: string[]
+}> {
+  await fs.mkdir(targetDir, { recursive: true })
+  const storiesSourceDir = path.join(plansDir, "stories")
+  const storiesTargetDir = path.join(targetDir, "stories")
+  const locksTargetDir = path.join(targetDir, ".verification-locks")
+
+  const planPointers = new Set(extractStoryPointers(planContent).map((p) => path.basename(p)))
+  const referencedStories: string[] = []
+  const orphanStories: string[] = []
+  const orphanPointers: string[] = []
+
+  const allStoryFiles = await fs.readdir(storiesSourceDir).catch(() => [] as string[])
+  if (allStoryFiles.length > 0) {
+    await fs.mkdir(storiesTargetDir, { recursive: true })
+    for (const filename of allStoryFiles) {
+      await fs.rename(path.join(storiesSourceDir, filename), path.join(storiesTargetDir, filename))
+      if (planPointers.has(filename)) {
+        referencedStories.push(`stories/${filename}`)
+      } else {
+        orphanStories.push(`stories/${filename}`)
+      }
+    }
+    for (const basename of planPointers) {
+      if (!allStoryFiles.includes(basename)) {
+        orphanPointers.push(`stories/${basename}`)
+      }
+    }
+    await fs.rmdir(storiesSourceDir).catch(() => {})
+  } else {
+    for (const basename of planPointers) {
+      orphanPointers.push(`stories/${basename}`)
+    }
+  }
+
+  const archivedLockTaskIds: string[] = []
+  const orphanLocks: string[] = []
+  const legacyLocks: string[] = []
+  const allLockFiles = await fs.readdir(locksSourceDir).catch(() => [] as string[])
+  if (allLockFiles.length > 0) {
+    await fs.mkdir(locksTargetDir, { recursive: true })
+    const seenTaskIds = new Set<string>()
+    for (const filename of allLockFiles) {
+      await fs.rename(path.join(locksSourceDir, filename), path.join(locksTargetDir, filename))
+      const taskId = filename.replace(/\.(sha256|fields\.json)$/, "")
+      if (!seenTaskIds.has(taskId)) {
+        seenTaskIds.add(taskId)
+        archivedLockTaskIds.push(taskId)
+        const matchedByPlan = [...planPointers].some((b) => b.startsWith(`${taskId}-`) || b === `${taskId}.md`)
+        if (!matchedByPlan) {
+          orphanLocks.push(taskId)
+        }
+      }
+    }
+    for (const taskId of archivedLockTaskIds) {
+      const hasSha256 = allLockFiles.includes(`${taskId}.sha256`)
+      const hasSidecar = allLockFiles.includes(`${taskId}.fields.json`)
+      if (hasSha256 && !hasSidecar) {
+        legacyLocks.push(taskId)
+      }
+    }
+    await fs.rmdir(locksSourceDir).catch(() => {})
+  }
+
+  return { referencedStories, orphanStories, orphanPointers, archivedLockTaskIds, orphanLocks, legacyLocks }
+}
+
+describe("plan_archive — sweep-all story + lock archiving (filesystem-level)", () => {
   let tmpDir: string
 
   beforeEach(async () => {
@@ -664,148 +748,152 @@ describe("plan_archive — selective story archiving (filesystem-level)", () => 
     await fs.rm(tmpDir, { recursive: true, force: true })
   })
 
-  // Helper: simulate the selective-move logic used inside PlanArchiveTool
-  async function runSelectiveMove(
-    planContent: string,
-    plansDir: string,
-    targetDir: string,
-  ): Promise<{ moved: string[]; orphans: string[] }> {
-    await fs.mkdir(targetDir, { recursive: true })
-    const storiesSourceDir = path.join(plansDir, "stories")
-    const storiesTargetDir = path.join(targetDir, "stories")
-    const moved: string[] = []
-    const orphans: string[] = []
-
-    const pointers = extractStoryPointers(planContent)
-    if (pointers.length > 0) {
-      await fs.mkdir(storiesTargetDir, { recursive: true })
-      for (const pointer of pointers) {
-        const basename = path.basename(pointer)
-        const src = path.join(storiesSourceDir, basename)
-        try {
-          await fs.access(src)
-          await fs.rename(src, path.join(storiesTargetDir, basename))
-          moved.push(pointer)
-        } catch {
-          orphans.push(pointer)
-        }
-      }
-    }
-    return { moved, orphans }
-  }
-
-  // 1. Standard archive: 2 referenced files + 1 unreferenced extra
-  test("moves only referenced story files; leaves unreferenced file in live stories/", async () => {
+  // ---------------------------------------------------------------------------
+  // 1. Standard archive: referenced + orphan stories + locks
+  // ---------------------------------------------------------------------------
+  test("sweeps all stories and locks; categorises referenced vs orphan in notes", async () => {
     const plansDir = path.join(tmpDir, ".opencode", "plans")
     const storiesDir = path.join(plansDir, "stories")
+    const locksDir = path.join(tmpDir, ".opencode", ".verification-locks")
     await fs.mkdir(storiesDir, { recursive: true })
+    await fs.mkdir(locksDir, { recursive: true })
 
-    const planContent = buildPlanMd(["workspace-setup", "commit-reveal"])
-    // Write the 2 referenced stories with capital-T canonical naming
+    // PLAN.md references T01-T03; stories/ has T01-T04 (T04 is orphan)
+    const planContent = buildPlanMd(["workspace-setup", "commit-reveal", "deploy-emulator"])
     await fs.writeFile(path.join(storiesDir, "T01-workspace-setup.md"), "# T01")
     await fs.writeFile(path.join(storiesDir, "T02-commit-reveal.md"), "# T02")
-    // Write 1 unreferenced (v2 draft)
-    await fs.writeFile(path.join(storiesDir, "T03-future-feature.md"), "# T03 future")
+    await fs.writeFile(path.join(storiesDir, "T03-deploy-emulator.md"), "# T03")
+    await fs.writeFile(path.join(storiesDir, "T04-stale-orphan.md"), "# T04 orphan")
+
+    // locks: T01-T03, each with both files
+    for (const id of ["T01", "T02", "T03"]) {
+      await fs.writeFile(path.join(locksDir, `${id}.sha256`), "abc123")
+      await fs.writeFile(path.join(locksDir, `${id}.fields.json`), "{}")
+    }
 
     const targetDir = path.join(plansDir, "archive", "v1")
-    const { moved, orphans } = await runSelectiveMove(planContent, plansDir, targetDir)
+    const result = await runSweepArchive(planContent, plansDir, locksDir, targetDir)
 
-    expect(moved).toHaveLength(2)
-    expect(orphans).toHaveLength(0)
+    // All 4 story files are in archive
+    const archivedStories = await fs.readdir(path.join(targetDir, "stories"))
+    expect(archivedStories).toHaveLength(4)
+    expect(archivedStories).toContain("T01-workspace-setup.md")
+    expect(archivedStories).toContain("T04-stale-orphan.md")
 
-    // Referenced files are in archive
-    const archivedFiles = await fs.readdir(path.join(targetDir, "stories"))
-    expect(archivedFiles).toContain("T01-workspace-setup.md")
-    expect(archivedFiles).toContain("T02-commit-reveal.md")
+    // Live stories/ is gone (empty → removed)
+    await expect(fs.access(storiesDir)).rejects.toThrow()
 
-    // Unreferenced file stays in live stories/
-    const liveFiles = await fs.readdir(storiesDir)
-    expect(liveFiles).toContain("T03-future-feature.md")
-    expect(liveFiles).not.toContain("T01-workspace-setup.md")
-    expect(liveFiles).not.toContain("T02-commit-reveal.md")
+    // All 6 lock files are in archive
+    const archivedLocks = await fs.readdir(path.join(targetDir, ".verification-locks"))
+    expect(archivedLocks).toHaveLength(6)
+
+    // Live locks/ is gone
+    await expect(fs.access(locksDir)).rejects.toThrow()
+
+    // Categorisation
+    expect(result.referencedStories).toHaveLength(3)
+    expect(result.orphanStories).toHaveLength(1)
+    expect(result.orphanStories[0]).toContain("T04-stale-orphan.md")
+    expect(result.orphanPointers).toHaveLength(0)
+    expect(result.archivedLockTaskIds).toHaveLength(3)
+    expect(result.orphanLocks).toHaveLength(0)
+    expect(result.legacyLocks).toHaveLength(0)
   })
 
-  // 2. Orphan pointer: PLAN.md references 2 stories, only 1 exists on disk
-  test("orphan pointer is reported; one existing file is moved; archive completes", async () => {
+  // ---------------------------------------------------------------------------
+  // 2. Orphan lock without matching story
+  // ---------------------------------------------------------------------------
+  test("orphan lock (T99, not in PLAN.md) archives and is classified as orphan lock", async () => {
     const plansDir = path.join(tmpDir, ".opencode", "plans")
     const storiesDir = path.join(plansDir, "stories")
+    const locksDir = path.join(tmpDir, ".opencode", ".verification-locks")
     await fs.mkdir(storiesDir, { recursive: true })
+    await fs.mkdir(locksDir, { recursive: true })
 
-    const planContent = buildPlanMd(["workspace-setup", "missing-story"])
+    const planContent = buildPlanMd(["workspace-setup"])
     await fs.writeFile(path.join(storiesDir, "T01-workspace-setup.md"), "# T01")
-    // T02-missing-story.md intentionally NOT written
+    await fs.writeFile(path.join(locksDir, "T01.sha256"), "abc")
+    await fs.writeFile(path.join(locksDir, "T01.fields.json"), "{}")
+    // Stale T99 from a prior aborted iteration
+    await fs.writeFile(path.join(locksDir, "T99.sha256"), "stale")
+    await fs.writeFile(path.join(locksDir, "T99.fields.json"), "{}")
 
     const targetDir = path.join(plansDir, "archive", "v1")
-    const { moved, orphans } = await runSelectiveMove(planContent, plansDir, targetDir)
+    const result = await runSweepArchive(planContent, plansDir, locksDir, targetDir)
 
-    expect(moved).toHaveLength(1)
-    expect(orphans).toHaveLength(1)
-    expect(orphans[0]).toContain("missing-story")
+    // Both lock pairs (T01 + T99) archived
+    const archivedLocks = await fs.readdir(path.join(targetDir, ".verification-locks"))
+    expect(archivedLocks).toContain("T01.sha256")
+    expect(archivedLocks).toContain("T01.fields.json")
+    expect(archivedLocks).toContain("T99.sha256")
+    expect(archivedLocks).toContain("T99.fields.json")
 
-    const archivedFiles = await fs.readdir(path.join(targetDir, "stories"))
-    expect(archivedFiles).toContain("T01-workspace-setup.md")
-    expect(archivedFiles).not.toContain("T02-missing-story.md")
+    expect(result.archivedLockTaskIds).toContain("T01")
+    expect(result.archivedLockTaskIds).toContain("T99")
+    expect(result.orphanLocks).toContain("T99")
+    expect(result.orphanLocks).not.toContain("T01")
   })
 
-  // 3. Empty PLAN.md: no story pointers; stories/ left untouched
-  test("empty PLAN.md (no pointers) leaves live stories/ untouched", async () => {
+  // ---------------------------------------------------------------------------
+  // 3. Empty live state — nothing to archive
+  // ---------------------------------------------------------------------------
+  test("empty stories/ and locks/ do not create empty archive sub-dirs", async () => {
     const plansDir = path.join(tmpDir, ".opencode", "plans")
     const storiesDir = path.join(plansDir, "stories")
+    const locksDir = path.join(tmpDir, ".opencode", ".verification-locks")
     await fs.mkdir(storiesDir, { recursive: true })
+    await fs.mkdir(locksDir, { recursive: true })
 
-    await fs.writeFile(path.join(storiesDir, "T01-something.md"), "# T01")
+    const planContent = buildPlanMd(["workspace-setup"])
+    // stories/ and locks/ are both empty
 
-    const planContent = "# Plan: Empty\n\n## Summary\nNo phases yet.\n"
     const targetDir = path.join(plansDir, "archive", "v1")
-    const { moved, orphans } = await runSelectiveMove(planContent, plansDir, targetDir)
+    const result = await runSweepArchive(planContent, plansDir, locksDir, targetDir)
 
-    expect(moved).toHaveLength(0)
-    expect(orphans).toHaveLength(0)
+    expect(result.referencedStories).toHaveLength(0)
+    expect(result.orphanStories).toHaveLength(0)
+    expect(result.archivedLockTaskIds).toHaveLength(0)
 
-    // Live stories/ should still have its file
-    const liveFiles = await fs.readdir(storiesDir)
-    expect(liveFiles).toContain("T01-something.md")
-
-    // Archive stories/ should NOT have been created
+    // Archive stories/ and .verification-locks/ must NOT be created
     await expect(fs.access(path.join(targetDir, "stories"))).rejects.toThrow()
+    await expect(fs.access(path.join(targetDir, ".verification-locks"))).rejects.toThrow()
+
+    // Orphan pointer (T01 in PLAN.md but no file on disk) is reported
+    expect(result.orphanPointers).toHaveLength(1)
+    expect(result.orphanPointers[0]).toContain("T01-workspace-setup.md")
   })
 
-  // 4. Regression: capital-T story files (production shape) must be moved, not treated as orphans
-  test("preserves capital-T story file casing for archive (production shape)", async () => {
+  // ---------------------------------------------------------------------------
+  // 4. Sidecar pairing — legacy lock (sha256 only, no fields.json)
+  // ---------------------------------------------------------------------------
+  test("legacy lock (sha256 without sidecar) archives and is noted as legacy", async () => {
     const plansDir = path.join(tmpDir, ".opencode", "plans")
     const storiesDir = path.join(plansDir, "stories")
+    const locksDir = path.join(tmpDir, ".opencode", ".verification-locks")
     await fs.mkdir(storiesDir, { recursive: true })
+    await fs.mkdir(locksDir, { recursive: true })
 
-    // PLAN.md with capital-T pointers — exactly as the planner emits them
-    const planContent = [
-      "### Phase 1",
-      "- [ ] T01 · flow-cadence-writer · Initialize → stories/T01-workspace-setup.md",
-      "- [ ] T02 · flow-cadence-writer · Verify → stories/T02-verify-l1.md",
-    ].join("\n")
-
-    // Write the actual story files with capital T (production naming)
+    const planContent = buildPlanMd(["workspace-setup"])
     await fs.writeFile(path.join(storiesDir, "T01-workspace-setup.md"), "# T01")
-    await fs.writeFile(path.join(storiesDir, "T02-verify-l1.md"), "# T02")
+    // Only the .sha256, no .fields.json sidecar (pre-b94bcde32)
+    await fs.writeFile(path.join(locksDir, "T01.sha256"), "abc")
 
     const targetDir = path.join(plansDir, "archive", "v1")
-    const { moved, orphans } = await runSelectiveMove(planContent, plansDir, targetDir)
+    const result = await runSweepArchive(planContent, plansDir, locksDir, targetDir)
 
-    // Both files must be moved — NOT treated as orphans
-    expect(orphans).toHaveLength(0)
-    expect(moved).toHaveLength(2)
+    // sha256 still archives
+    const archivedLocks = await fs.readdir(path.join(targetDir, ".verification-locks"))
+    expect(archivedLocks).toContain("T01.sha256")
+    expect(archivedLocks).not.toContain("T01.fields.json")
 
-    // Archived files must be present with their original capital-T names
-    const archivedFiles = await fs.readdir(path.join(targetDir, "stories"))
-    expect(archivedFiles).toContain("T01-workspace-setup.md")
-    expect(archivedFiles).toContain("T02-verify-l1.md")
-
-    // Live stories/ must be empty (both files moved)
-    const liveFiles = await fs.readdir(storiesDir)
-    expect(liveFiles).not.toContain("T01-workspace-setup.md")
-    expect(liveFiles).not.toContain("T02-verify-l1.md")
+    // Classified as legacy
+    expect(result.legacyLocks).toContain("T01")
+    expect(result.archivedLockTaskIds).toContain("T01")
   })
 
-  // 5. ITERATION_NOTES.md append: prior content is preserved
+  // ---------------------------------------------------------------------------
+  // 5. Pre-existing ITERATION_NOTES.md: ## Archived state must append
+  // ---------------------------------------------------------------------------
   test("ITERATION_NOTES.md append does not overwrite prior content", async () => {
     const targetDir = path.join(tmpDir, "archive", "v1")
     await fs.mkdir(targetDir, { recursive: true })
@@ -815,23 +903,77 @@ describe("plan_archive — selective story archiving (filesystem-level)", () => 
     await fs.writeFile(notesPath, priorContent)
 
     // Simulate the append logic from PlanArchiveTool
-    const movedStoryFiles = ["stories/t01-workspace-setup.md", "stories/t02-commit-reveal.md"]
-    const archivedStorySection =
-      `\n## Archived story files\n\n` +
-      movedStoryFiles.map((f) => `- ${f}`).join("\n") +
-      `\n\n_${movedStoryFiles.length} story file(s) moved from live stories/ (referenced in PLAN.md)._\n`
+    const appendedSection = [
+      "\n## Archived state\n",
+      "### Stories referenced in PLAN.md",
+      "- stories/T01-workspace-setup.md",
+      "- stories/T02-commit-reveal.md",
+      "\n### Stories archived as orphans (on disk but not in PLAN.md)",
+      "- (none)",
+      "\n### Orphan pointers in PLAN.md (referenced but missing on disk)",
+      "- (none)",
+      "\n### Verification locks archived",
+      "- T01",
+      "- T02",
+      "",
+    ].join("\n")
 
     const existingNotes = await fs.readFile(notesPath, "utf8").catch(() => "")
-    await fs.writeFile(notesPath, existingNotes + archivedStorySection)
+    await fs.writeFile(notesPath, existingNotes + appendedSection)
 
     const result = await fs.readFile(notesPath, "utf8")
-    // Prior content is still there
+    // Prior content is preserved
     expect(result).toContain("## Shipped")
     expect(result).toContain("CommitReveal.cdc")
     // Appended section is present
-    expect(result).toContain("## Archived story files")
-    expect(result).toContain("stories/t01-workspace-setup.md")
-    expect(result).toContain("stories/t02-commit-reveal.md")
-    expect(result).toContain("2 story file(s) moved")
+    expect(result).toContain("## Archived state")
+    expect(result).toContain("Stories referenced in PLAN.md")
+    expect(result).toContain("stories/T01-workspace-setup.md")
+    expect(result).toContain("Verification locks archived")
+    expect(result).toContain("- T01")
+  })
+
+  // ---------------------------------------------------------------------------
+  // 6. Regression — extractStoryPointers still works on production PLAN.md format
+  //    (capital-T arrow notation).  The helper is preserved and used for categorisation.
+  // ---------------------------------------------------------------------------
+  test("extractStoryPointers correctly identifies referenced vs orphan stories (production format)", async () => {
+    const plansDir = path.join(tmpDir, ".opencode", "plans")
+    const storiesDir = path.join(plansDir, "stories")
+    const locksDir = path.join(tmpDir, ".opencode", ".verification-locks")
+    await fs.mkdir(storiesDir, { recursive: true })
+    await fs.mkdir(locksDir, { recursive: true })
+
+    // Production PLAN.md format exactly as the planner emits
+    const planContent = [
+      "### Phase 1 — Config hardening",
+      "- [ ] T01 · flow-evm-writer · Pin chainId → stories/T01-config-harden.md",
+      "### Phase 2 — Cleanup",
+      "- [ ] T02 · flow-evm-writer · Remove artifacts → stories/T02-cleanup-debug.md",
+    ].join("\n")
+
+    // Write matching stories
+    await fs.writeFile(path.join(storiesDir, "T01-config-harden.md"), "# T01")
+    await fs.writeFile(path.join(storiesDir, "T02-cleanup-debug.md"), "# T02")
+    // Extra orphan story not in PLAN.md
+    await fs.writeFile(path.join(storiesDir, "T03-orphan-stale.md"), "# T03 stale")
+
+    const targetDir = path.join(plansDir, "archive", "v1")
+    const result = await runSweepArchive(planContent, plansDir, locksDir, targetDir)
+
+    expect(result.referencedStories).toHaveLength(2)
+    expect(result.referencedStories).toContain("stories/T01-config-harden.md")
+    expect(result.referencedStories).toContain("stories/T02-cleanup-debug.md")
+
+    expect(result.orphanStories).toHaveLength(1)
+    expect(result.orphanStories[0]).toContain("T03-orphan-stale.md")
+
+    // All 3 stories swept to archive (including orphan)
+    const archivedStories = await fs.readdir(path.join(targetDir, "stories"))
+    expect(archivedStories).toHaveLength(3)
+    expect(archivedStories).toContain("T03-orphan-stale.md")
+
+    // Live stories/ is gone
+    await expect(fs.access(storiesDir)).rejects.toThrow()
   })
 })

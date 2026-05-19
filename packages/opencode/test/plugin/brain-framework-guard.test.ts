@@ -9,7 +9,7 @@ const FrameworkEnum = z.enum(FRAMEWORK_VALUES)
 
 describe("plugin.brain-framework-guard / allowlist sync", () => {
   test("FRAMEWORK_VALUES matches Framework enum options", () => {
-    expect(FrameworkEnum.options).toEqual(FRAMEWORK_VALUES)
+    expect([...FrameworkEnum.options]).toEqual([...FRAMEWORK_VALUES])
   })
 
   test("every Framework enum value is accepted by the plugin guard", () => {
@@ -72,18 +72,20 @@ describe("plugin.brain-framework-guard / allowlist sync", () => {
 // ---------------------------------------------------------------------------
 
 // Minimal stub shapes matching what BrainFrameworkGuardPlugin reads at runtime.
+// The Hooks type makes "tool.execute.before" optional; the plugin always
+// defines it, so we narrow with NonNullable for parameter inference.
+type BeforeHook = NonNullable<
+  Awaited<ReturnType<typeof BrainFrameworkGuardPlugin>>["tool.execute.before"]
+>
+
 function makeInput(sessionID = "test-session") {
-  return { sessionID, tool: "brain_propose" } as Parameters<
-    Awaited<ReturnType<typeof BrainFrameworkGuardPlugin>>["tool.execute.before"]
-  >[0]
+  return { sessionID, tool: "brain_propose" } as Parameters<BeforeHook>[0]
 }
 
 function makeOutput(framework: string | undefined) {
   return {
     args: framework !== undefined ? { framework } : {},
-  } as Parameters<
-    Awaited<ReturnType<typeof BrainFrameworkGuardPlugin>>["tool.execute.before"]
-  >[1]
+  } as Parameters<BeforeHook>[1]
 }
 
 async function runHook(framework: string | undefined) {

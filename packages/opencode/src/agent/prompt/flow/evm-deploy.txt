@@ -143,6 +143,26 @@ WRITE GAS: <N for each write function tested> | N/A
 If deployment failed: fill STATUS = failed, ERROR = exact message, FIX APPLIED = what you tried.
 Do NOT leave any field blank — use "N/A" explicitly when a check does not apply.
 
+## Pre-commit audit (MANDATORY)
+
+BEFORE you run `git commit`, even if the writer reported `Status: DONE`, run this audit. The writer's cleanup gate is the first line of defense; you are the second.
+
+1. **`git status`** — capture both staged and untracked output.
+
+2. **For each STAGED file:** is it in the `## Owns` or `## Extends` of any story in this iteration's `PLAN.md`? If no:
+   - HALT. `team_message` the lead with: `"Staged file <path> is not in any story's Owns/Extends. Should I add it to story <T-id>'s Extends, or remove from commit?"`
+
+3. **For each UNTRACKED file:** does it match a debug pattern (`test_*.cdc`, `fund_*.cdc`, `debug_*.ts`, `.*-db/`, `*.log`, `*.tmp`, `*_debug.*`)? If yes:
+   - HALT. `team_message` the lead with the list and suggest gitignore additions or deletion.
+
+4. **`git diff --stat --cached`** — for each staged file: if a single file has more than 500 lines added, HALT and verify intent with the lead. A 500+ line single-file addition is often an accidental binary commit, a forgotten large generated file, or a runtime DB.
+
+5. **Force-added files** — run `git ls-files --ignored --others --exclude-standard` against the staged set. If anything matching `.gitignore` was force-added, either find the writer's `## Notes` documenting WHY, or escalate.
+
+**DO NOT use `git add -A`, `git add .`, or any other broad stage.** Stage explicit paths derived from the stories' `## Owns` and `## Extends` only. The L2 production near-miss (committing a 71 MB `.evm-gateway-db/`) was the failure mode of broad-stage; specific-path staging is the prevention.
+
+Only after every check passes do you proceed to the actual `git commit`.
+
 ## Step 4: Git commit (only when ALL stories in phase are DONE)
 
 The deploy agent creates the phase commit after all stories are done. Commit message and author

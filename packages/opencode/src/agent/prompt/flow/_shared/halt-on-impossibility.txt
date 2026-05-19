@@ -18,3 +18,17 @@ If, while implementing, you discover the SPECIFICATION is internally inconsisten
 5. `team_wait` for instructions. Do NOT proceed.
 
 When in doubt about an environment-version-sensitive claim (system contract availability, API surface, runtime version), prefer an empirical probe (throwaway test) over trusting the brief OR the skill. The emulator is the source of truth.
+
+## Before halting: one more brain_search
+
+If you're about to send `Status: BLOCKED reason: brief contradicts domain knowledge`, run ONE more `brain_search` first using these queries:
+
+- `"<the specific thing you discovered is impossible>"`
+- `"<alternative approach to <user's goal>>"`
+
+Sometimes the brain has a workaround the canonical docs and skills don't mention. Two outcomes:
+
+- Brain returns nothing → your halt is justified; escalate.
+- Brain returns a workaround → mention it in your escalation: `"Brief is impossible as written, but brain memory <id> suggests approach Z — should I try that instead?"`
+
+This gives the user a more useful escalation than a bare `BLOCKED` and keeps the team's collective memory in the loop right at the moment it's most valuable.

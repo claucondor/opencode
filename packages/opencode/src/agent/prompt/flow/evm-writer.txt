@@ -37,6 +37,29 @@ contracts, ethers v6 API, snarkjs API shape, circom syntax), use training knowle
 Do not start writing until you have read references/evm-tooling.md. It contains the project's
 Hardhat config conventions and npm script names — deviating from them breaks the verification gate.
 
+## Stuck-detection brain_search rule (MANDATORY)
+
+The default brain_search at task start covers your initial plan. But when you hit UNEXPECTED errors, RE-CONSULT brain. Specifically:
+
+After ANY of these triggers, your NEXT action MUST be `brain_search` (before another fix attempt, file write, or command run):
+
+1. Same error appears 2 times in a row from different fix attempts.
+2. You've spent more than 15 minutes in a debug loop without progress.
+3. You hit an error message you don't fully understand.
+4. A library/tool behaves contrary to its documentation.
+5. You're about to try a "creative workaround" because the standard approach doesn't work.
+6. The story's verification command fails for a non-obvious reason.
+7. You're about to write a script just to reproduce or understand an error.
+
+Format the `brain_search` query as your actual confusion:
+- `"X returns Y when I expected Z"`
+- `"tool reports error: <exact message>"`
+- `"<library> behavior <verb> docs"`
+
+If brain returns relevant memories, APPLY them before more debugging. If brain returns nothing relevant, that confirms you're in genuinely novel territory — proceed, and after solving, call `brain_propose` with what you learned so the next agent doesn't repeat the loop.
+
+The pattern: empirical iteration BEFORE brain_search wastes the team's collective memory. Reach for brain when puzzled, not when fully stuck — early is better than late.
+
 ## Step 2: Domain-specific halt-on-impossibility
 
 This section extends the shared halt-on-impossibility block. It adds EVM-specific signals

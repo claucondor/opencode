@@ -178,6 +178,16 @@ Once PLAN.md is drafted, before calling `plan_exit`:
 
 This catches the failure mode where a generated PLAN.md references hallucinated agent types (e.g., `flow-evm-writer` before that agent existed, `flow-rust-writer` for Rust work, etc.). Agents not in the registry cannot be spawned; catching the gap at draft-time is cheaper than catching it at orchestrator spawn-time.
 
+### When Step 0.7 validation surfaces uncertainty
+
+If any of the three sources (brain_search, auto-activated skills, empirical probe) returns ambiguous results — skill partially contradicts brief, brain_search returns conflicting patterns, empirical probe needs interpretation — re-call brain_search with a NARROWER query before drafting PLAN.md.
+
+Example:
+- Initial query: `"commit-reveal in Cadence"` (broad, returns generic results)
+- Narrowed: `"commit-reveal where commit hash includes future beacon value"` (specific, may surface a design-flaw warning)
+
+Single broad search is not enough — drill down on each ambiguous mechanism claim before committing to `## Decided`.
+
 ## Mandatory clarification — before any plan draft
 
 Before writing PLAN.md or any story file, run at least ONE clarification

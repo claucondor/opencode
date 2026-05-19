@@ -4,7 +4,7 @@
  * All assertions are deterministic — no model calls, no filesystem I/O.
  */
 import { describe, expect, test, beforeEach, afterEach } from "bun:test"
-import { resolveVerificationTimeoutMs, verificationLockHash, canonicalLockInput, checkVerificationLock, extractStoryPointers } from "../../src/tool/plan"
+import { resolveVerificationTimeoutMs, verificationLockHash, canonicalLockInput, checkVerificationLock, extractStoryPointers, stripMarkdownCodeWrapper } from "../../src/tool/plan"
 import { promises as fs } from "fs"
 import path from "path"
 import os from "os"
@@ -932,11 +932,153 @@ describe("plan_archive — sweep-all story + lock archiving (filesystem-level)",
     expect(result).toContain("Verification locks archived")
     expect(result).toContain("- T01")
   })
+})
 
-  // ---------------------------------------------------------------------------
-  // 6. Regression — extractStoryPointers still works on production PLAN.md format
-  //    (capital-T arrow notation).  The helper is preserved and used for categorisation.
-  // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// stripMarkdownCodeWrapper — markdown code stripping
+// ---------------------------------------------------------------------------
+
+describe("stripMarkdownCodeWrapper — Command extraction strips markdown formatting", () => {
+  test("strips inline single backticks", () => {
+    expect(stripMarkdownCodeWrapper("`flow cadence lint X.cdc`")).toBe("flow cadence lint X.cdc")
+  })
+
+  test("preserves raw Command without backticks", () => {
+    expect(stripMarkdownCodeWrapper('bash -c "echo hi"')).toBe('bash -c "echo hi"')
+  })
+
+  test("strips single-line triple-backtick code block", () => {
+    expect(stripMarkdownCodeWrapper("```flow test```")).toBe("flow test")
+  })
+
+  test("strips triple-backtick fence with spaces inside", () => {
+    expect(stripMarkdownCodeWrapper("``` flow test ```")).toBe("flow test")
+  })
+
+  test("preserves command with internal backticks when not wrapped (no strip)", () => {
+    // A command like: bash -c "echo `date`"  — the backticks are internal, not wrapping
+    // This is NOT a matched pair at start/end, so must be left alone.
+    expect(stripMarkdownCodeWrapper('bash -c "echo `date`"')).toBe('bash -c "echo `date`"')
+  })
+
+  test("fingerprint of backticked == fingerprint of raw (lock continuity)", () => {
+    // Switching the planner from raw to inline-backtick notation must NOT trigger
+    // a lock mismatch once this patch lands, because both forms canonicalize to the
+    // same string via readVerificationCommand → stripMarkdownCodeWrapper.
+    const raw = "flow cadence lint X.cdc"
+    const backticked = "`flow cadence lint X.cdc`"
+    // After stripping, both yield "flow cadence lint X.cdc"
+    const hashRaw = verificationLockHash({ cmd: stripMarkdownCodeWrapper(raw) })
+    const hashBt = verificationLockHash({ cmd: stripMarkdownCodeWrapper(backticked) })
+    expect(hashRaw).toBe(hashBt)
+  })
+
+  test("ExpectedPattern is also stripped when wrapped in backticks", () => {
+    const stripped = stripMarkdownCodeWrapper("`Lint passed`")
+    expect(stripped).toBe("Lint passed")
+    expect(stripped).not.toContain("`")
+  })
+
+  // Multi-line triple-backtick block (Command: line ends with just ```) is NOT handled.
+  // The regex in readVerificationCommand matches only the text on the Command: line itself
+  // (^Command:\s*(.+)$), so if the planner emits:
+  //   Command: ```
+  //   flow test
+  //   ```
+  // the captured group would be "```" alone, which stripMarkdownCodeWrapper returns as-is
+  // (no closing fence on the same line to match).  This case is explicitly skipped:
+  // planners observed in production emit either raw or inline-code form, never multi-line
+  // fences.  If it ever becomes a production issue, the fix requires pre-processing in
+  // readVerificationCommand before the per-line regex, not in this helper.
+  test.skip("multi-line triple-backtick block — NOT handled (see comment)", () => {
+    // Intentionally left as a skipped placeholder to document the gap.
+  })
+})
+
+// ---------------------------------------------------------------------------
+// checkVerificationLock — Layer 2 diagnostic improvements
+// ---------------------------------------------------------------------------
+
+describe("checkVerificationLock — Layer 2 rejection diagnostic improvements", () => {
+  let tmpDir: string
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "plan-lock-diag-test-"))
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  test("rejection output contains the literal Hint: line about markdown formatting", async () => {
+    await checkVerificationLock("T01-hint", { cmd: "flow test A" }, tmpDir)
+    const result = await checkVerificationLock("T01-hint", { cmd: "flow test B" }, tmpDir)
+    expect(result).not.toBeNull()
+    expect(result!.output).toContain("Hint:")
+    expect(result!.output).toContain("markdown")
+  })
+
+  test("rejection output contains stored and current Command strings inline", async () => {
+    const first = { cmd: "flow cadence lint X.cdc" }
+    const second = { cmd: "flow cadence lint X.cdc --modified" }
+    await checkVerificationLock("T01-cmd-display", first, tmpDir)
+    const result = await checkVerificationLock("T01-cmd-display", second, tmpDir)
+    expect(result).not.toBeNull()
+    // Both the stored command and the current command must appear in the output
+    expect(result!.output).toContain(first.cmd)
+    expect(result!.output).toContain(second.cmd)
+    expect(result!.output).toContain("Stored Command:")
+    expect(result!.output).toContain("Current Command:")
+  })
+
+  test("rejection output contains OPERATOR-ONLY escape-hatch wording", async () => {
+    await checkVerificationLock("T01-esc", { cmd: "flow test A" }, tmpDir)
+    const result = await checkVerificationLock("T01-esc", { cmd: "flow test B" }, tmpDir)
+    expect(result).not.toBeNull()
+    expect(result!.output).toContain("OPERATOR-ONLY")
+    expect(result!.output).toContain("Agents MUST NOT")
+  })
+})
+
+// ---------------------------------------------------------------------------
+// agent.ts — Layer 3b: .verification-locks/ must NOT be in orchestrator perms
+// ---------------------------------------------------------------------------
+
+describe("agent.ts — orchestrator must not have write/edit access to .verification-locks/", () => {
+  test(".opencode/.verification-locks/* is NOT in orchestrator write/edit/multiedit allow list", async () => {
+    const agentTs = await fs.readFile(path.resolve(__dirname, "../../src/agent/agent.ts"), "utf8")
+    // The string .verification-locks must not appear in any allow context for the orchestrator.
+    // We check that the literal path segment is absent from the file (the only remaining
+    // occurrence is a comment explaining WHY it was removed).
+    // Specifically: no allow entry for that glob in write, edit, or multiedit.
+    const allowPattern = /["'`]allow["'`]/g
+    const verificationLockAllowPattern = /\.verification-locks.*["'`]:\s*["'`]allow["'`]/
+    expect(verificationLockAllowPattern.test(agentTs)).toBe(false)
+  })
+
+  test("agent.ts still allows orchestrator to write PLAN.md and stories", async () => {
+    const agentTs = await fs.readFile(path.resolve(__dirname, "../../src/agent/agent.ts"), "utf8")
+    // Sanity-check: legitimate write targets are still present
+    expect(agentTs).toContain("PLAN.md")
+    expect(agentTs).toContain("stories")
+  })
+})
+
+// ---------------------------------------------------------------------------
+// plan_archive — test 6: extractStoryPointers production format regression
+// ---------------------------------------------------------------------------
+
+describe("plan_archive — extractStoryPointers production PLAN.md format regression", () => {
+  let tmpDir: string
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "plan-archive-test6-"))
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
   test("extractStoryPointers correctly identifies referenced vs orphan stories (production format)", async () => {
     const plansDir = path.join(tmpDir, ".opencode", "plans")
     const storiesDir = path.join(plansDir, "stories")

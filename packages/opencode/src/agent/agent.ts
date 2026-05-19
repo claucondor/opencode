@@ -195,13 +195,16 @@ export namespace Agent {
             // Write tools — orchestrator coordinates, never implements source
             // files. Narrow allow for plan + story files so the orchestrator
             // can write/update PLAN.md and stories when no planner ran.
+            // Note: .verification-locks/ is intentionally NOT in write/edit —
+            // update_plan writes lock files via direct fs calls that bypass the
+            // permission system entirely. Any agent attempt to write lock files
+            // via Write/Edit is a protocol violation and must be hard-blocked.
             write: {
               "*": "deny",
               [path.join(".opencode", "plans", "PLAN.md")]: "allow",
               [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
               [path.join(".opencode", "plans", "archive", "**")]: "allow",
               [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
-              [path.join(".opencode", ".verification-locks", "*")]: "allow",
             },
             edit: {
               "*": "deny",
@@ -209,7 +212,6 @@ export namespace Agent {
               [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
               [path.join(".opencode", "plans", "archive", "**")]: "allow",
               [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
-              [path.join(".opencode", ".verification-locks", "*")]: "allow",
             },
             multiedit: {
               "*": "deny",

@@ -218,9 +218,13 @@ describe("Patch C — orchestrator write/edit restriction and spawn failure esca
     expect(src).toContain('".opencode", "TEAM_WORKSPACE.md"')
   })
 
-  test("orchestrator write block allows .opencode/.verification-locks/*", () => {
+  test("orchestrator write/edit block does NOT allow .opencode/.verification-locks/* (Layer 3b: hard-blocked)", () => {
     const src = readAgentSrc()
-    expect(src).toContain('".opencode", ".verification-locks", "*"')
+    // .verification-locks/ was intentionally removed from write/edit/multiedit in fix(verify).
+    // update_plan writes locks via direct fs calls that bypass the permission system entirely;
+    // no legitimate orchestrator path should touch lock files via Write/Edit.
+    const verificationLockAllowPattern = /\.verification-locks.*["'`]:\s*["'`]allow["'`]/
+    expect(verificationLockAllowPattern.test(src)).toBe(false)
   })
 
   test("orchestrator multiedit block has deny-default", () => {

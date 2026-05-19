@@ -141,6 +141,38 @@ export const PlanExitTool = Tool.define("plan_exit", {
 })
 
 /**
+ * Strip markdown code formatting from a single-line string extracted from a
+ * story's ## Verification block.  Handles three shapes:
+ *
+ *   1. Triple-backtick single-line fence: ```flow test``` → flow test
+ *   2. Inline single-backtick pair:       `flow cadence lint X.cdc` → flow cadence lint X.cdc
+ *   3. No backticks at all:               bash -c "echo hi" → bash -c "echo hi"  (identity)
+ *
+ * Multi-line triple-backtick fences (where the Command: line ends with just
+ * ``` and the actual command is on the next line) are NOT handled here — the
+ * regex in readVerificationCommand only captures the text on the Command: line
+ * itself.  Planners emitting multi-line fences would need a pre-processing step
+ * in readVerificationCommand before the per-line trim.  Skipped as out-of-scope:
+ * in practice the planner emits single-line inline-code or raw commands.
+ *
+ * Exported so unit tests can exercise it directly without filesystem I/O.
+ */
+export function stripMarkdownCodeWrapper(s: string): string {
+  // Case 1: triple-backtick single-line fence (``` … ```)
+  const tripleMatch = s.match(/^```+\s*([\s\S]*?)\s*```+$/)
+  if (tripleMatch && tripleMatch[1] !== undefined) {
+    return tripleMatch[1]
+  }
+  // Case 2: inline single-backtick pair (` … `)
+  const singleMatch = s.match(/^`([^`]+)`$/)
+  if (singleMatch && singleMatch[1] !== undefined) {
+    return singleMatch[1]
+  }
+  // Case 3: no wrapping — return as-is
+  return s
+}
+
+/**
  * Gate 9 — result type for verification command with optional expected pattern.
  */
 type VerificationCommand = {
@@ -170,11 +202,18 @@ async function readVerificationCommand(storyRelPath: string): Promise<Verificati
   const block = blockMatch[1]
   const cmdMatch = block.match(/^Command:\s*(.+)$/m)
   if (!cmdMatch || !cmdMatch[1]) return null
-  // Trim leading/trailing whitespace and normalize any embedded CRLF remnants.
-  const cmd = cmdMatch[1].replace(/\r/g, "").trim()
+  // Trim leading/trailing whitespace, normalize any embedded CRLF remnants,
+  // then strip any markdown code formatting (inline backticks, triple-backtick
+  // single-line fences).  Stripping happens at extraction only — not at exec —
+  // because the only path to bash -c goes through this function, and stripping
+  // at exec time would break the (rare but legitimate) case where a user
+  // explicitly wants $(...) or backtick substitution in their Command.
+  const cmd = stripMarkdownCodeWrapper(cmdMatch[1].replace(/\r/g, "").trim())
   const patternMatch = block.match(/^ExpectedPattern:\s*(.+)$/m)
   const expectedPattern =
-    patternMatch && patternMatch[1] ? patternMatch[1].replace(/\r/g, "").trim() : undefined
+    patternMatch && patternMatch[1]
+      ? stripMarkdownCodeWrapper(patternMatch[1].replace(/\r/g, "").trim())
+      : undefined
   return { cmd, expectedPattern }
 }
 
@@ -364,6 +403,9 @@ export async function checkVerificationLock(
   const lockRelPath = `.opencode/.verification-locks/${taskId}.sha256`
   const fieldsRelPath = `.opencode/.verification-locks/${taskId}.fields.json`
 
+  const storedCmdDisplay = oldFields ? truncate(oldFields.command) : "(sidecar missing)"
+  const currentCmdDisplay = truncate(currentFields.command)
+
   const output =
     `update_plan rejected: ## Verification fields modified for ${taskId}:\n` +
     fieldDiffLines +
@@ -371,12 +413,21 @@ export async function checkVerificationLock(
     `Story Verification is an immutable acceptance contract. Rewriting it to make\n` +
     `verification pass is a protocol violation.\n` +
     `\n` +
+    `Stored Command:  ${storedCmdDisplay}\n` +
+    `Current Command: ${currentCmdDisplay}\n` +
+    `\n` +
+    `Hint: if the Command contains shell metacharacters (backticks, $(), &&, ||), wrap\n` +
+    `in 'bash -c "..."' or escape them. Markdown formatting (\`code\`, \`\`\`fences\`\`\`) is\n` +
+    `stripped automatically by the parser — if you're seeing a mismatch after a markdown\n` +
+    `change, the parser may need updating.\n` +
+    `\n` +
     `Lock file:    ${lockRelPath}\n` +
     `Fields file:  ${fieldsRelPath}\n` +
     `\n` +
-    `If the change is intentional (e.g., the user authorized a Command rewrite), the\n` +
-    `operator removes both files. Otherwise restore the original Command/Pattern\n` +
-    `and retry.\n` +
+    `OPERATOR-ONLY: if the user authorized this Command change, the operator (human) must\n` +
+    `\`rm\` the .sha256 and .fields.json files manually from a terminal. Agents MUST NOT\n` +
+    `attempt to modify or delete lock files — any such attempt is a protocol violation\n` +
+    `and will fail under the permission model.\n` +
     `\n` +
     `Stored hash: ${storedHash}\n` +
     `Current hash: ${currentHash}\n`

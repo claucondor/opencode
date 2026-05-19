@@ -65,7 +65,26 @@ Before you call `team_message` with `Status: DONE`:
    - Change `Status: in_progress` → `Status: done`
    - Update `Currently:` to `[HH:MM:SS] handoff prepared`
    - Update `Updated:` timestamp
-5. Only AFTER 1-4 succeed, send the handoff via `team_message`
+5. **Brain-propose pass.** If during this story you:
+   - hit and solved an unexpected error,
+   - discovered a non-obvious pattern, anti-pattern, or workaround,
+   - found that a tool/library behaved contrary to its documentation, or
+   - encountered any other finding the next agent would benefit from knowing,
+
+   call `brain_propose` BEFORE sending the handoff. One proposal per
+   distinct finding. Use the framework that best matches the discovery
+   (your agent's default `framework:` value is in your Brain query
+   identity section; pick a different framework if the finding is more
+   relevant elsewhere). Skip this step only when the story was fully
+   anticipated and produced no novel insight — be honest with yourself,
+   but don't manufacture findings for the sake of the step.
+
+   Skipping a legitimate brain_propose is the dual failure mode of
+   skipping brain_search when stuck (commit 9188314d9): both leak the
+   team's collective memory. The stuck-rule keeps the writer from
+   re-discovering known patterns; this step keeps the brain populated
+   so future agents have something to find.
+6. Only AFTER 1-5 succeed, send the handoff via `team_message`
 
 If you cannot complete a checklist item, do NOT skip it. Either complete
 it or change `Status:` to `blocked` and fill `## Blocked by` with a

@@ -79,6 +79,52 @@ describe("plan.txt Step 0.7 narrowing directive", () => {
   })
 })
 
+describe("team-protocol.txt DONE-gate brain-propose enforcement", () => {
+  const PROTOCOL = "flow/_shared/team-protocol.txt"
+
+  test("team-protocol.txt contains Brain-propose pass heading", () => {
+    const content = read(PROTOCOL)
+    expect(content).toContain("Brain-propose pass")
+  })
+
+  test("team-protocol.txt contains BEFORE sending the handoff anchor", () => {
+    const content = read(PROTOCOL)
+    expect(content).toContain("BEFORE sending the handoff")
+  })
+
+  test("team-protocol.txt contains all four bullet triggers", () => {
+    const content = read(PROTOCOL)
+    expect(content).toContain("hit and solved an unexpected error")
+    expect(content).toContain("non-obvious pattern, anti-pattern, or workaround")
+    expect(content).toContain("tool/library behaved contrary to its documentation")
+    expect(content).toContain("any other finding the next agent would benefit from knowing")
+  })
+
+  test("team-protocol.txt contains dual failure mode framing with commit reference", () => {
+    const content = read(PROTOCOL)
+    expect(content).toContain("dual failure mode")
+  })
+
+  test("team-protocol.txt send-handoff step is now numbered 6 and starts with Only AFTER", () => {
+    const content = read(PROTOCOL)
+    expect(content).toMatch(/6\.\s+Only AFTER/)
+  })
+
+  test("team-protocol.txt MANDATORY STOP-GATE now has 6 numbered steps", () => {
+    // Extract the stop-gate section between the heading and the paragraph that follows
+    const content = read(PROTOCOL)
+    const gateStart = content.indexOf("### MANDATORY STOP-GATE before DONE handoff")
+    const gateEnd = content.indexOf("\nIf you cannot complete a checklist item", gateStart)
+    expect(gateStart).toBeGreaterThan(-1)
+    expect(gateEnd).toBeGreaterThan(gateStart)
+    const gateSection = content.slice(gateStart, gateEnd)
+    // Count lines that begin a numbered step: "^N." pattern
+    const stepMatches = gateSection.match(/^\d+\./gm)
+    expect(stepMatches).not.toBeNull()
+    expect(stepMatches!.length).toBe(6)
+  })
+})
+
 describe("_shared/halt-on-impossibility.txt final brain_search extension", () => {
   test("halt-on-impossibility.txt contains Before halting: one more brain_search", () => {
     const halt = read("flow/_shared/halt-on-impossibility.txt")

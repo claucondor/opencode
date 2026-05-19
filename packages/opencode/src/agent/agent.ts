@@ -20,6 +20,7 @@ import PROMPT_TITLE from "./prompt/title.txt"
 import PROMPT_FLOW_TEAM_PROTOCOL from "./prompt/flow/_shared/team-protocol.txt"
 import PROMPT_FLOW_SELF_VERIFICATION from "./prompt/flow/_shared/self-verification.txt"
 import PROMPT_FLOW_HALT_ON_IMPOSSIBILITY from "./prompt/flow/_shared/halt-on-impossibility.txt"
+import PROMPT_FLOW_CLEANUP_BEFORE_DONE from "./prompt/flow/_shared/cleanup-before-done.txt"
 import PROMPT_FLOW_CADENCE_DEPLOY from "./prompt/flow/cadence-deploy.txt"
 import PROMPT_FLOW_CROSS_VM_BRIDGE from "./prompt/flow/cross-vm-bridge.txt"
 import PROMPT_FLOW_CU_PROFILER from "./prompt/flow/cu-profiler.txt"
@@ -386,7 +387,7 @@ export namespace Agent {
         name: "flow-cadence-writer",
         description:
           "Flow Cadence contract writer. Writes, scaffolds, and fixes Cadence 1.0 contracts, transactions, scripts, and happy-path tests for what it just wrote. Loads cadence-lang, cadence-scaffold, and cadence-testing skills. Use when the task is to create or modify .cdc files.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CADENCE_WRITER,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CLEANUP_BEFORE_DONE + "\n\n" + PROMPT_FLOW_CADENCE_WRITER,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -458,7 +459,7 @@ export namespace Agent {
         name: "flow-test-architect",
         description:
           "Flow test architect. Designs and runs complete CDC and Go/overflow test suites for Cadence contracts. Writes adversarial tests from security-auditor findings. Never reports pass without running tests.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_TEST_ARCHITECT,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CLEANUP_BEFORE_DONE + "\n\n" + PROMPT_FLOW_TEST_ARCHITECT,
         model: { providerID: "opencode-go", modelID: "qwen3.5-plus" },
         permission: PermissionNext.merge(
           defaults,
@@ -531,7 +532,7 @@ export namespace Agent {
         name: "flow-evm-writer",
         description:
           "Flow EVM contract writer. Writes Solidity contracts, Hardhat tests, circom circuits, snarkjs ZK toolchain, and TypeScript client code for EVM interactions on Flow EVM. DO NOT modify .cdc files — those are flow-cadence-writer's domain.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_EVM_WRITER,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CLEANUP_BEFORE_DONE + "\n\n" + PROMPT_FLOW_EVM_WRITER,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,
@@ -682,7 +683,7 @@ export namespace Agent {
         name: "flow-frontend-dev",
         description:
           "Flow React frontend developer. Builds dapp UIs with @onflow/react-sdk and TypeScript: wallet connect, Cadence hooks, cross-VM interactions, NFT display. Use after cadence-deploy provides the contract address.",
-        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_FRONTEND_DEV,
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CLEANUP_BEFORE_DONE + "\n\n" + PROMPT_FLOW_FRONTEND_DEV,
         model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
         permission: PermissionNext.merge(
           defaults,

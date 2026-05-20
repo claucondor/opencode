@@ -132,6 +132,11 @@ export namespace Agent {
             question: "allow",
             plan_exit: "allow",
             plan_archive: "allow",
+            // update_story_command: single authorized path to rewrite a Command:
+            // line under ## Verification after lock capture. Planner validates the
+            // COMMAND_REWRITE_NEEDED proposal before calling this. All other agents
+            // rely on the default-deny (no entry here = deny for every other role).
+            update_story_command: "allow",
             external_directory: {
               [path.join(Global.Path.data, "plans", "*")]: "allow",
             },
@@ -220,7 +225,12 @@ export namespace Agent {
             },
             apply_patch: "deny",
             notebookedit: "deny",
-            // Bash limited to read-only verification commands
+            // Bash limited to read-only verification commands.
+            // Read-only git commands are also allowed so the orchestrator can
+            // cite history in end-of-iteration reports. Mutating git commands
+            // (commit, push, pull, merge, rebase, checkout, reset, add, rm)
+            // stay denied at the "*": "deny" floor — writers and deployers
+            // handle those via their own narrower allowlists.
             bash: {
               "*": "deny",
               "ls *": "allow",
@@ -234,6 +244,17 @@ export namespace Agent {
               "flow test*": "allow",
               "flow cadence lint*": "allow",
               "flow accounts get*": "allow",
+              "git log*": "allow",
+              "git status": "allow",
+              "git status *": "allow",
+              "git diff*": "allow",
+              "git show *": "allow",
+              "git branch": "allow",
+              "git branch *": "allow",
+              "git remote -v": "allow",
+              "git remote": "allow",
+              "git ls-files*": "allow",
+              "git rev-parse*": "allow",
             },
             todoread: "deny",
             todowrite: "deny",

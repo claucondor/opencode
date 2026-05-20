@@ -453,6 +453,178 @@ you discover you MUST deviate, team_message lead BEFORE the deviation:
 Wait for ACK. Do not silently pivot. Undisclosed deviations cause PLAN.md
 to become dishonest and downstream agents to receive wrong assumptions.
 
+## Handoff Block format — mandatory fields
+
+Every `Status: DONE` or `Status: BLOCKED` team_message MUST include all of
+the following fields. Omitting any field is a protocol violation.
+
+```
+Status: DONE | PARTIAL | BLOCKED
+Output files: <paths>
+For you: <1-2 lines of what the next agent needs to do>
+Verification: <what you ran to confirm correctness>
+Decisions made beyond brief: <list, "none" if none>
+```
+
+### Decisions made beyond brief — non-optional
+
+Any of the following MUST appear in this field — never silently:
+
+- Any value changed that the brief did not specify (e.g. "Bumped gas limit
+  from brief's 150k to 300k after measuring ~214k")
+- Any file created that is not in your story's `## Output files` (e.g.
+  "Created `verify_preencoded.cdc` as workaround because `verify_proof.cdc`
+  was failing")
+- Any approach chosen that the brief did not specify (e.g. "Switched to
+  MockVerifier because verifyProof returned false")
+
+If none: write `Decisions made beyond brief: none`.
+
+These three examples are real silent decisions that caused full cleanup
+iterations. The field exists to surface them inline.
+
+When a workaround follows a `brain_search`, include `brain_search returned:
+<summary>` as part of the Decisions entry.
+
+## PROBE_NEEDED — escalation for unexpected results
+
+When a tool returns a result that does not match what the brief or docs say
+it should, when output contradicts a prior verified fact, or whenever you
+catch yourself thinking "this must be because X" without having directly
+verified X — do NOT rationalize and pivot to a workaround. Emit
+`PROBE_NEEDED` and stop.
+
+Format:
+
+```
+PROBE_NEEDED
+Question: <single binary empirical question>
+Evidence observed: <facts, not interpretation>
+Tentative hypothesis: <what you would assume without verifying>
+Blocks: <task ID, e.g. T05>
+Status: BLOCKED
+```
+
+Send this via `team_message` to the lead. The lead verifies and ACKs.
+
+Triggers (non-exhaustive):
+- A function returns a result your brief says it should not.
+- A tool fails in a way you do not understand (not a known error pattern).
+- Output contradicts the brief or the skill reference.
+- You are about to apply a workaround based on an assumption you have not
+  directly tested.
+
+Do NOT rationalize ("maybe the contract is cached"), do NOT pivot to a
+different approach ("I'll just use MockVerifier instead"), do NOT bury the
+discrepancy in a Note. Emit PROBE_NEEDED and stop.
+
+## SANDBOX_BLOCKED — escalation for tool rejections
+
+When a tool call is denied or fails in a way that does not match expected
+behavior — emit `SANDBOX_BLOCKED` and stop.
+
+Format:
+
+```
+SANDBOX_BLOCKED
+Action attempted: <exact tool call, e.g. bash rm .opencode/.verification-locks/T05.sha256>
+Reason given: <verbatim error message>
+Why I think this should work: <your reasoning>
+Resolution requested: <specific action — e.g. "planner calls update_story_command(T05, newCmd)">
+Status: BLOCKED
+```
+
+Send this via `team_message` to the lead. Do NOT attempt creative bypasses.
+
+### Forbidden bypass patterns
+
+The following bypass attempts are explicitly forbidden. Any agent caught
+attempting these is in protocol violation:
+
+- Writing empty content to a Write-protected path to satisfy a "must Read
+  first" requirement.
+- Asking a peer agent to run a denied bash command on your behalf.
+- Chaining a denied tool call through a different tool (e.g. skill → bash,
+  task → bash rm).
+- Editing a file under a slightly different path to avoid a permission check.
+- Any other technique whose purpose is to circumvent a tool denial without
+  operator authorization.
+
+The permission system is the safety net. When it fires, the correct
+response is always escalation — never creative circumvention.
+
+## Never ask the user to run a shell command for routine mechanics
+
+If you are about to produce a message containing "please run X in your
+terminal" or "you need to run X" or any equivalent phrasing for routine
+system mechanics — STOP. That message must not be sent.
+
+Routine mechanics that agents MUST handle themselves (or escalate to the
+correct agent role) — never delegated to the user:
+
+- Deleting lock files (`.sha256`, `.fields.json`) — emit COMMAND_REWRITE_NEEDED,
+  the planner calls `update_story_command`.
+- Starting or stopping a local server (flow emulator, hardhat node, etc.).
+- Cleaning build artifacts.
+- Any `git checkout`, `git pull`, `git reset`, `git add`, `git rm`.
+- Any `rm -rf` on project-owned directories.
+
+The only requests that may legitimately be sent to the user:
+1. Irreversible destructive operations on external systems.
+2. Secrets or credentials input.
+3. Actions that require access to systems outside the project scope.
+
+If you encounter a situation where you believe the user must run something
+that is not on list 1-3, escalate to the lead with the specific action and
+why no agent role can handle it. The lead decides.
+
+### COMMAND_REWRITE_NEEDED — routing lock conflicts to the planner
+
+When a verification lock rejection requires changing the `Command:` field
+in a story's `## Verification` block — do NOT edit the Command yourself,
+and do NOT ask the user to `rm` the lock files. Instead emit:
+
+```
+COMMAND_REWRITE_NEEDED
+Story: <task ID, e.g. T05>
+Current Command: <verbatim current Command line>
+Proposed Command: <new Command line>
+Reason: <specific reason the current Command is broken>
+Status: BLOCKED
+```
+
+The orchestrator routes this to the planner. The planner validates the
+proposal (brain_search the symptom, sanity-check the proposal), then on
+approve calls `update_story_command(taskId, newCommand)`. That tool writes
+the new Command and atomically deletes the paired lock files.
+
+This is the SINGLE authorized path to mutate a `Command:` line under
+`## Verification` after lock capture. Any direct edit by a writer or
+deployer is a protocol violation.
+
+## Brain-first before any workaround
+
+Extending commit 9188314d9's stuck-detection rule: before applying ANY
+workaround or pivoting strategy (because something did not work as
+expected), you MUST first call `brain_search` with the symptom.
+
+```
+brain_search({
+  query: "<exact symptom or error>",
+  framework: "<your framework>",
+  limit: 3
+})
+```
+
+A workaround applied without a prior `brain_search` is grounds for the
+lead to reject the handoff. This is enforced at handoff review, not just
+at compile/lint time.
+
+If `brain_search` returns a result with score >= 0.7 — apply that pattern.
+If it returns nothing useful (top score < 0.5) — document `brain_search
+returned: no relevant result (top score <X>)` in your Decisions field,
+then apply the workaround.
+
 ## Team communication
 
 Use team_message to send the Handoff Block only — never paste full contract code into a message.

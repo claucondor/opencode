@@ -27,6 +27,7 @@ import { LspTool } from "./lsp"
 import { BrainSearchTool, BrainProposeTool } from "./brain"
 import { Truncate } from "./truncation"
 import { PlanExitTool, PlanEnterTool, UpdatePlanTool, PlanArchiveTool } from "./plan"
+import { UpdateStoryCommandTool } from "./update_story_command"
 import { ApplyPatchTool } from "./apply_patch"
 import {
   TeamCreateTool,
@@ -137,7 +138,7 @@ export namespace ToolRegistry {
       ...(Flag.OPENCODE_EXPERIMENTAL_LSP_TOOL ? [LspTool] : []),
       ...(config.experimental?.batch_tool === true ? [BatchTool] : []),
       ...(Flag.OPENCODE_EXPERIMENTAL_PLAN_MODE && Flag.OPENCODE_CLIENT === "cli"
-        ? [PlanExitTool, PlanEnterTool, UpdatePlanTool, PlanArchiveTool]
+        ? [PlanExitTool, PlanEnterTool, UpdatePlanTool, PlanArchiveTool, UpdateStoryCommandTool]
         : []),
       ...(Flag.OPENCODE_EXPERIMENTAL_AGENT_TEAMS ? [
         TeamCreateTool,

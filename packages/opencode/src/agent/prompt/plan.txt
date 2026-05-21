@@ -743,6 +743,12 @@ If any gate fails, the task remains `[ ]` and the orchestrator must escalate (fo
 - Test-reviewer (the rebrand of `flow-test-architect`) verifies on its own adversarial test file: `flow test --name <reviewer_test_filename>`.
 - The lint check produces false positives only with non-standard string imports. Standard FungibleToken / NonFungibleToken / Burner imports are reliable.
 
+### Security boundary — planner-side awareness
+
+When you draft a story whose Verification asserts a contract behavior, the test must reach that behavior through the contract's existing public surface OR through a dedicated mock contract — NEVER by expanding the production contract with helper/force/admin/test functions. If the brief implies otherwise, escalate to the operator via `question` before drafting the story.
+
+A writer hitting this constraint will emit a `question` block asking for an explicit operator approval before adding any function whose name matches `/^(force|unsafe|admin|dev|mock|__test|backdoor)/i` to the production contract — this is the writer's last-line gate. Your job as planner is the first-line gate: structure the story so the writer doesn't reach for that gate.
+
 ## Verification command quality rubric (REQUIRED)
 
 The `## Verification` field of every story is the acceptance contract for that task. It MUST be a single bash one-liner that exits 0 only when the task is genuinely complete. Compose every verification command against the checklist below.

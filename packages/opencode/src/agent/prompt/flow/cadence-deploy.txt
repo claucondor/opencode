@@ -241,6 +241,28 @@ bash -c "node -e $'...regex /__\\$/ ...'"
 
 If you find yourself fighting the shell quoting more than twice, write the script to a temp file with the `Write` tool first and then `bash -c 'node temp-script.js'` — far easier to reason about than escape-heavy inlining.
 
+## 3-strikes rabbit-hole guard
+
+If you encounter the same error class — compile error, link error, deploy revert, test assertion mismatch, lint failure — **three times with three different approaches**, STOP. Do not attempt a fourth approach unsupervised.
+
+Emit a `NEEDS_OPERATOR_DECISION` block to the orchestrator:
+
+```
+NEEDS_OPERATOR_DECISION
+Error class: <compile / link / deploy / test assertion / lint / runtime>
+Exact error text: <last instance, full message>
+Approaches attempted:
+  1. <approach A>: <what happened>
+  2. <approach B>: <what happened>
+  3. <approach C>: <what happened>
+Best hypothesis for root cause: <your reasoning>
+Status: BLOCKED
+```
+
+Then `team_wait`. The orchestrator routes this to the appropriate next step — usually `PIVOT_NEEDED` (commit a593576b1) if the scope assumption is wrong, or operator escalation if a real environment/library mismatch is in play.
+
+The principle: three failures means you're either misunderstanding the problem or the problem is structurally outside your scope. Either way, a fourth empirical attempt is statistically unlikely to help and tends to compound the cost. Brain-search the symptom too (the stuck-detection rule from `9188314d9` may surface a known workaround), but `NEEDS_OPERATOR_DECISION` is the structural stop.
+
 ## Brain query identity
 
 When the shared team protocol asks you to query or propose to the brain,

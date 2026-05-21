@@ -210,6 +210,19 @@ export namespace Agent {
               [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
               [path.join(".opencode", "plans", "archive", "**")]: "allow",
               [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
+              // Project-root config files. These are NOT source code — they are
+              // configuration the orchestrator legitimately needs to mutate during
+              // iteration (e.g. registering a new contract in flow.json before
+              // `flow project deploy`, adding a dev dep to package.json, polishing
+              // README for the final commit). Source code (*.cdc, *.sol, frontend/
+              // *.ts) stays denied at the "*": "deny" floor — writers and the EVM
+              // writer handle those via their own narrower allowlists.
+              "flow.json": "allow",
+              ".gitignore": "allow",
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "package.json": "allow",
+              "README.md": "allow",
             },
             edit: {
               "*": "deny",
@@ -217,11 +230,37 @@ export namespace Agent {
               [path.join(".opencode", "plans", "stories", "*.md")]: "allow",
               [path.join(".opencode", "plans", "archive", "**")]: "allow",
               [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
+              // Project-root config files. These are NOT source code — they are
+              // configuration the orchestrator legitimately needs to mutate during
+              // iteration (e.g. registering a new contract in flow.json before
+              // `flow project deploy`, adding a dev dep to package.json, polishing
+              // README for the final commit). Source code (*.cdc, *.sol, frontend/
+              // *.ts) stays denied at the "*": "deny" floor — writers and the EVM
+              // writer handle those via their own narrower allowlists.
+              "flow.json": "allow",
+              ".gitignore": "allow",
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "package.json": "allow",
+              "README.md": "allow",
             },
             multiedit: {
               "*": "deny",
               [path.join(".opencode", "plans", "**")]: "allow",
               [path.join(".opencode", "TEAM_WORKSPACE.md")]: "allow",
+              // Project-root config files. These are NOT source code — they are
+              // configuration the orchestrator legitimately needs to mutate during
+              // iteration (e.g. registering a new contract in flow.json before
+              // `flow project deploy`, adding a dev dep to package.json, polishing
+              // README for the final commit). Source code (*.cdc, *.sol, frontend/
+              // *.ts) stays denied at the "*": "deny" floor — writers and the EVM
+              // writer handle those via their own narrower allowlists.
+              "flow.json": "allow",
+              ".gitignore": "allow",
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "package.json": "allow",
+              "README.md": "allow",
             },
             apply_patch: "deny",
             notebookedit: "deny",

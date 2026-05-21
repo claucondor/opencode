@@ -259,3 +259,133 @@ describe("Patch C — orchestrator write/edit restriction and spawn failure esca
     expect(content).toContain("do NOT improvise the work yourself")
   })
 })
+
+describe("orchestrator project-root config allowlist", () => {
+  function readAgentSrc() {
+    return readFileSync(AGENT_SRC, "utf8")
+  }
+
+  // Helper: extract the orchestrator permission block from agent.ts
+  function orchBlock() {
+    const src = readAgentSrc()
+    const match = src.match(/orchestrator:\s*\{[\s\S]*?mode: "primary",\s*native: true,\s*\},/)
+    if (!match) throw new Error("Could not find orchestrator block in agent.ts")
+    return match[0]
+  }
+
+  const CONFIG_FILES = [
+    "flow.json",
+    ".gitignore",
+    "hardhat.config.ts",
+    "hardhat.config.js",
+    "package.json",
+    "README.md",
+  ]
+
+  // ── 1: Each config file is allowed in write, edit, AND multiedit ─────────
+
+  for (const file of CONFIG_FILES) {
+    test(`write allows "${file}"`, () => {
+      const block = orchBlock()
+      const writeSection = block.match(/write:\s*\{[\s\S]*?\},/)
+      expect(writeSection).toBeTruthy()
+      expect(writeSection![0]).toContain(`"${file}": "allow"`)
+    })
+
+    test(`edit allows "${file}"`, () => {
+      const block = orchBlock()
+      const editSection = block.match(/edit:\s*\{[\s\S]*?\},/)
+      expect(editSection).toBeTruthy()
+      expect(editSection![0]).toContain(`"${file}": "allow"`)
+    })
+
+    test(`multiedit allows "${file}"`, () => {
+      const block = orchBlock()
+      const multieditSection = block.match(/multiedit:\s*\{[\s\S]*?\},/)
+      expect(multieditSection).toBeTruthy()
+      expect(multieditSection![0]).toContain(`"${file}": "allow"`)
+    })
+  }
+
+  // ── 2 & 3: Source code patterns are NOT in any allow list ────────────────
+
+  for (const tool of ["write", "edit", "multiedit"]) {
+    test(`${tool} block does NOT contain "*.cdc" allow`, () => {
+      const block = orchBlock()
+      const toolSection = block.match(new RegExp(`${tool}:\\s*\\{[\\s\\S]*?\\},`))
+      expect(toolSection).toBeTruthy()
+      expect(toolSection![0]).not.toMatch(/".*\*\.cdc.*":\s*"allow"/)
+    })
+
+    test(`${tool} block does NOT contain "*.sol" allow`, () => {
+      const block = orchBlock()
+      const toolSection = block.match(new RegExp(`${tool}:\\s*\\{[\\s\\S]*?\\},`))
+      expect(toolSection).toBeTruthy()
+      expect(toolSection![0]).not.toMatch(/".*\*\.sol.*":\s*"allow"/)
+    })
+  }
+
+  // ── 4: Lockfiles are NOT in any allow list ────────────────────────────────
+
+  const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "bun.lockb"]
+
+  for (const lockfile of LOCKFILES) {
+    test(`orchestrator write/edit/multiedit does NOT allow "${lockfile}"`, () => {
+      const block = orchBlock()
+      // Check none of the three tool blocks allow lockfiles
+      expect(block).not.toContain(`"${lockfile}": "allow"`)
+    })
+  }
+
+  // ── 5: Subdirectory paths fall through to deny-default ───────────────────
+
+  test("orchestrator write block contains no contracts/** or cadence/** pattern allow", () => {
+    const block = orchBlock()
+    const writeSection = block.match(/write:\s*\{[\s\S]*?\},/)
+    expect(writeSection).toBeTruthy()
+    expect(writeSection![0]).not.toMatch(/"contracts\/[\s\S]*?":\s*"allow"/)
+    expect(writeSection![0]).not.toMatch(/"cadence\/[\s\S]*?":\s*"allow"/)
+  })
+
+  // ── 6: Deny-default "*": "deny" present in all three blocks ─────────────
+
+  test("orchestrator write block has deny-default", () => {
+    const block = orchBlock()
+    const writeSection = block.match(/write:\s*\{[\s\S]*?\},/)
+    expect(writeSection).toBeTruthy()
+    expect(writeSection![0]).toContain('"*": "deny"')
+  })
+
+  test("orchestrator edit block has deny-default", () => {
+    const block = orchBlock()
+    const editSection = block.match(/edit:\s*\{[\s\S]*?\},/)
+    expect(editSection).toBeTruthy()
+    expect(editSection![0]).toContain('"*": "deny"')
+  })
+
+  test("orchestrator multiedit block has deny-default", () => {
+    const block = orchBlock()
+    const multieditSection = block.match(/multiedit:\s*\{[\s\S]*?\},/)
+    expect(multieditSection).toBeTruthy()
+    expect(multieditSection![0]).toContain('"*": "deny"')
+  })
+
+  // ── 7-9: orchestrator.txt documents the new boundary ─────────────────────
+
+  test("orchestrator.txt mentions flow.json as a writable config file", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "orchestrator.txt"), "utf8")
+    expect(content).toContain("flow.json")
+  })
+
+  test('orchestrator.txt contains "you coordinate, you do not implement"', () => {
+    const content = readFileSync(join(PROMPT_ROOT, "orchestrator.txt"), "utf8")
+    expect(content).toContain("you coordinate, you do not implement")
+  })
+
+  test("orchestrator.txt states that *.cdc and *.sol source remains writer territory", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "orchestrator.txt"), "utf8")
+    // Both source types must be mentioned as writer-only
+    expect(content).toMatch(/\*\.cdc.*writer|writer.*\*\.cdc/s)
+    expect(content).toMatch(/\*\.sol.*writer|writer.*\*\.sol/s)
+  })
+})

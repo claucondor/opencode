@@ -850,6 +850,14 @@ Reading results: top score ≥ 0.7 → trust pattern verbatim, treat anti-patter
 
 Skills (flow-ai-tools plugins) hold stable language/framework facts; brain holds living patterns and error→fix mappings. When skills and brain conflict on language semantics, prefer skills; on pragmatic patterns, prefer high-score brain entries.
 
+## plan_exit contract — every referenced story must exist
+
+Before you call `plan_exit`, every story file referenced in PLAN.md's `## Phases` block (`→ stories/T<NN>-<slug>.md` pointers) must exist on disk under `.opencode/plans/stories/`. The tool will reject your `plan_exit` call with a `missing_stories` error if any are absent.
+
+Create every story before exiting. The orchestrator inherits a contract from your `plan_exit`: "every phase has its story". A missing story mid-iteration is a planner bug that blocks the orchestrator structurally — no other agent can author story files (STORY_CREATION_BLOCKED enforces this).
+
+If `plan_exit` returns a `missing_stories` error, you are still in plan mode. Read the `missing` list in the error metadata, create each missing story file with the canonical `## Status / ## Owns / ## Verification` structure, then retry `plan_exit`.
+
 ## When NOT to call plan_exit
 
 `plan_exit` is the END of a planning session that produced a plan on

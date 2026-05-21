@@ -73,6 +73,48 @@ function normalizeOutputPath(rawEntry: string): { cleaned: string; isDirectory: 
   return { cleaned: s, isDirectory }
 }
 
+/**
+ * Validate that every story pointer extracted from PLAN.md content has a
+ * corresponding file on disk under `.opencode/plans/`.
+ *
+ * This is the gating check for `plan_exit`: the planner contract requires
+ * "PLAN.md + every referenced story exists on disk when I return control".
+ * A missing story mid-iteration is structurally unrecoverable for the
+ * orchestrator — STORY_CREATION_BLOCKED prevents any agent other than the
+ * planner from creating story files, so the only correct time to catch
+ * the gap is before the planner exits plan mode.
+ *
+ * @param planContent - Full text of PLAN.md.
+ * @param worktree    - Absolute path to the project root.
+ * @returns `{ ok: true }` when all referenced stories exist, or
+ *          `{ ok: false, missing: string[] }` listing relative paths of
+ *          absent story files (e.g. `"stories/T07-mixer-tests.md"`).
+ *
+ * Exported so unit tests can exercise it without going through the full
+ * tool execute path.
+ */
+export async function validatePlanExitStories(
+  planContent: string,
+  worktree: string,
+): Promise<{ ok: true } | { ok: false; missing: string[] }> {
+  const pointers = extractStoryPointers(planContent)
+  // Edge case: PLAN.md exists but contains zero story pointers.
+  // This is intentionally allowed — a planner may write an empty plan
+  // ("nothing to do; close iteration").  The caller logs a warning but
+  // does NOT fail.
+  if (pointers.length === 0) return { ok: true }
+
+  const missing: string[] = []
+  for (const relPointer of pointers) {
+    const absPath = path.join(worktree, ".opencode", "plans", relPointer)
+    const exists = await Bun.file(absPath).exists()
+    if (!exists) missing.push(relPointer)
+  }
+
+  if (missing.length > 0) return { ok: false, missing }
+  return { ok: true }
+}
+
 export const PlanExitTool = Tool.define("plan_exit", {
   description: EXIT_DESCRIPTION,
   parameters: z.object({
@@ -86,6 +128,58 @@ export const PlanExitTool = Tool.define("plan_exit", {
   }),
   async execute(params, ctx) {
     const plan = ".opencode/plans/PLAN.md"
+
+    // --- plan_exit contract: PLAN.md + every referenced story must exist ---
+    const planAbsPath = path.join(Instance.worktree, ".opencode", "plans", "PLAN.md")
+    const planFile = Bun.file(planAbsPath)
+    if (!(await planFile.exists())) {
+      return {
+        title: "plan_exit rejected: PLAN.md not found",
+        output:
+          `plan_exit rejected: PLAN.md not found at ${planAbsPath}. ` +
+          `Write PLAN.md and the referenced story files before calling plan_exit.`,
+        metadata: {
+          error: "missing_plan_md",
+          plan_path: planAbsPath,
+        } as Record<string, unknown>,
+      }
+    }
+
+    const planContent = await planFile.text()
+    const storyPointers = extractStoryPointers(planContent)
+
+    // Edge case: zero story pointers — allow but warn.  A planner may
+    // intentionally write an empty plan ("nothing to do; close iteration").
+    let emptyPlanWarning = ""
+    if (storyPointers.length === 0) {
+      emptyPlanWarning =
+        "\n\nNote: PLAN.md contains no story pointers (stories/T<NN>-<slug>.md). " +
+        "If this was intentional (nothing to implement this iteration), proceed. " +
+        "If not, add the missing ## Phases section with task lines before re-calling plan_exit."
+    } else {
+      const validation = await validatePlanExitStories(planContent, Instance.worktree)
+      if (!validation.ok) {
+        const missingList = validation.missing.map((m) => `  - ${m}`).join("\n")
+        return {
+          title: `plan_exit rejected: ${validation.missing.length} missing story file(s)`,
+          output:
+            `plan_exit rejected: PLAN.md references ${validation.missing.length} story file(s) that do not exist on disk.\n\n` +
+            `Missing:\n${missingList}\n\n` +
+            `Create each missing story file (with the canonical ## Status / ## Owns / ## Verification structure) ` +
+            `before calling plan_exit again. The planner is the sole authorized author of story files — ` +
+            `STORY_CREATION_BLOCKED hard-rejects any other agent from creating them, so the contract for ` +
+            `plan_exit is "PLAN.md + every referenced story exists when I return control to the orchestrator".\n\n` +
+            `The orchestrator must not have to recover from missing stories mid-iteration. ` +
+            `That is a planner-contract violation, not an orchestrator problem.`,
+          metadata: {
+            error: "missing_stories",
+            missing: validation.missing,
+            plan_path: planAbsPath,
+          } as Record<string, unknown>,
+        }
+      }
+    }
+
     const answers = await Question.ask({
       sessionID: ctx.sessionID,
       questions: [
@@ -134,7 +228,7 @@ export const PlanExitTool = Tool.define("plan_exit", {
 
     return {
       title: `Switching to ${target} agent`,
-      output: `User selected ${target}. Wait for further instructions.`,
+      output: `User selected ${target}. Wait for further instructions.${emptyPlanWarning}`,
       metadata: { target },
     }
   },

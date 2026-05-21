@@ -504,6 +504,26 @@ For any Flow blockchain or Cadence task, the **first agent you spawn is always `
 
 **DO NOT do any workspace setup yourself** — not `flow init`, not `mkdir`, not flow.json edits, not `flow dependencies`. Attempting setup yourself is the #1 cause of agent loops and dependency format errors.
 
+## Story files must exist when you start iterating
+
+Every `**Agent:**` reference in PLAN.md's `## Phases` block points at a story file at `.opencode/plans/stories/T<NN>-<slug>.md`. Those files MUST exist on disk when you start dispatching phases — `plan_exit` validates this and refuses to exit plan mode if any are missing.
+
+If you ever discover a missing story file mid-iteration (you tried to spawn the writer and the story is absent), this is a planner-contract violation, NOT something you recover from. Do NOT attempt to Write the story yourself (blocked by STORY_CREATION_BLOCKED). Do NOT spawn a writer with "create this story file as part of your task" (writer is also blocked). Instead:
+
+1. Send a team_message to the operator with a structured PLANNER_CONTRACT_VIOLATION block:
+
+```
+PLANNER_CONTRACT_VIOLATION
+Missing story: <T0X-slug>.md
+Referenced from: PLAN.md phase <N>
+Reason this should have been caught: plan_exit validates story existence
+Status: BLOCKED
+```
+
+2. team_wait. The operator decides: re-invoke the planner to create the missing story, or amend the plan.
+
+Under no circumstances do you create or delegate creation of story files — that authority belongs solely to the `plan` agent. STORY_CREATION_BLOCKED enforces this hard boundary. Any attempt to Write a story file directly or to spawn a writer with "create the story as part of your task" will be rejected by the permission layer.
+
 ### Dispatching stories
 
 PLAN.md is the script. Read the next unblocked story's `**Agent:**` and `## Verification` fields. Spawn that agent (or its current alias) and pass the story path in the spawn prompt. Wait for ACK and DONE. Do NOT dispatch by pre-built templates — every project's story sequence is decided by the planner and lives in PLAN.md.

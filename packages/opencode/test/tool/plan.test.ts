@@ -4,7 +4,7 @@
  * All assertions are deterministic — no model calls, no filesystem I/O.
  */
 import { describe, expect, test, beforeEach, afterEach } from "bun:test"
-import { resolveVerificationTimeoutMs, verificationLockHash, canonicalLockInput, checkVerificationLock, extractStoryPointers, stripMarkdownCodeWrapper } from "../../src/tool/plan"
+import { resolveVerificationTimeoutMs, verificationLockHash, canonicalLockInput, checkVerificationLock, extractStoryPointers, stripMarkdownCodeWrapper, validatePlanExitStories } from "../../src/tool/plan"
 import { promises as fs } from "fs"
 import path from "path"
 import os from "os"
@@ -1117,5 +1117,150 @@ describe("plan_archive — extractStoryPointers production PLAN.md format regres
 
     // Live stories/ is gone
     await expect(fs.access(storiesDir)).rejects.toThrow()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// plan_exit story validation — validatePlanExitStories helper
+// ---------------------------------------------------------------------------
+
+describe("plan_exit story validation — validatePlanExitStories", () => {
+  let tmpDir: string
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "plan-exit-validate-"))
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  function buildPlanWithPointers(slugs: string[]): string {
+    const lines = slugs.map(
+      (s, i) =>
+        `- [ ] T${String(i + 1).padStart(2, "0")} · flow-cadence-writer · do thing → stories/T${String(i + 1).padStart(2, "0")}-${s}.md`,
+    )
+    return `# Plan\n\n## Phases\n\n### Phase 1\n${lines.join("\n")}\n`
+  }
+
+  async function writeStories(storiesDir: string, filenames: string[]): Promise<void> {
+    await fs.mkdir(storiesDir, { recursive: true })
+    for (const name of filenames) {
+      await fs.writeFile(
+        path.join(storiesDir, name),
+        `# Story\n\n## Status\npending\n\n## Owns\n- cadence/contracts/Foo.cdc\n\n## Verification\nCommand: echo ok\n`,
+        "utf8",
+      )
+    }
+  }
+
+  // 1. Happy path — all 3 stories exist → ok: true
+  test("happy path: all 3 referenced stories exist → ok: true", async () => {
+    const storiesDir = path.join(tmpDir, ".opencode", "plans", "stories")
+    await writeStories(storiesDir, [
+      "T01-workspace-setup.md",
+      "T02-commit-reveal.md",
+      "T03-deploy-emulator.md",
+    ])
+    const planContent = buildPlanWithPointers(["workspace-setup", "commit-reveal", "deploy-emulator"])
+    const result = await validatePlanExitStories(planContent, tmpDir)
+    expect(result.ok).toBe(true)
+  })
+
+  // 2. One missing — 3 referenced, 2 present → error with missing list
+  test("one missing: returns ok:false with the absent story in missing[]", async () => {
+    const storiesDir = path.join(tmpDir, ".opencode", "plans", "stories")
+    await writeStories(storiesDir, [
+      "T01-workspace-setup.md",
+      "T02-commit-reveal.md",
+      // T03 deliberately omitted
+    ])
+    const planContent = buildPlanWithPointers(["workspace-setup", "commit-reveal", "deploy-emulator"])
+    const result = await validatePlanExitStories(planContent, tmpDir)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.missing).toHaveLength(1)
+      expect(result.missing[0]).toContain("T03-deploy-emulator.md")
+    }
+  })
+
+  // 3. All missing — 3 referenced, none present → error with all 3 in missing list
+  test("all missing: returns ok:false with all 3 paths in missing[]", async () => {
+    // Create stories dir but write no files
+    const storiesDir = path.join(tmpDir, ".opencode", "plans", "stories")
+    await fs.mkdir(storiesDir, { recursive: true })
+    const planContent = buildPlanWithPointers(["workspace-setup", "commit-reveal", "deploy-emulator"])
+    const result = await validatePlanExitStories(planContent, tmpDir)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.missing).toHaveLength(3)
+      expect(result.missing).toContain("stories/T01-workspace-setup.md")
+      expect(result.missing).toContain("stories/T02-commit-reveal.md")
+      expect(result.missing).toContain("stories/T03-deploy-emulator.md")
+    }
+  })
+
+  // 4. Empty plan (zero story pointers) — PLAN.md exists but no story refs → ok: true (with warning)
+  test("empty plan (zero pointers): returns ok:true (succeed with warning)", async () => {
+    const planContent = "# Plan\n\n## Summary\nNothing to do this iteration.\n\n## Phases\n\n(none)\n"
+    const result = await validatePlanExitStories(planContent, tmpDir)
+    expect(result.ok).toBe(true)
+  })
+
+  // 5. metadata.error is "missing_stories" and metadata.missing lists paths correctly
+  test("missing metadata shape: error field and missing array are correct", async () => {
+    const storiesDir = path.join(tmpDir, ".opencode", "plans", "stories")
+    await fs.mkdir(storiesDir, { recursive: true })
+    // Write only T01; T02 and T03 are absent
+    await writeStories(storiesDir, ["T01-workspace-setup.md"])
+    const planContent = buildPlanWithPointers(["workspace-setup", "commit-reveal", "deploy-emulator"])
+    const result = await validatePlanExitStories(planContent, tmpDir)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.missing).toHaveLength(2)
+      expect(result.missing).toContain("stories/T02-commit-reveal.md")
+      expect(result.missing).toContain("stories/T03-deploy-emulator.md")
+      expect(result.missing).not.toContain("stories/T01-workspace-setup.md")
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// prompt structural assertions — plan_exit contract text
+// ---------------------------------------------------------------------------
+
+const PLAN_TXT_PATH = path.join(PROMPT_DIR, "plan.txt")
+
+describe("plan.txt — plan_exit contract section", () => {
+  test("contains 'plan_exit contract' heading", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("plan_exit contract")
+  })
+
+  test("contains 'every story file referenced in PLAN.md' anchor phrase", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("every story file referenced in PLAN.md")
+  })
+
+  test("mentions STORY_CREATION_BLOCKED", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("STORY_CREATION_BLOCKED")
+  })
+})
+
+describe("orchestrator.txt — PLANNER_CONTRACT_VIOLATION section", () => {
+  test("contains the literal phrase PLANNER_CONTRACT_VIOLATION", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toContain("PLANNER_CONTRACT_VIOLATION")
+  })
+
+  test("contains 'Under no circumstances do you create or delegate creation of story files'", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toContain("Under no circumstances do you create or delegate creation of story files")
+  })
+
+  test("mentions STORY_CREATION_BLOCKED", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toContain("STORY_CREATION_BLOCKED")
   })
 })

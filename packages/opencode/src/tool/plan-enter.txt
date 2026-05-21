@@ -8,7 +8,32 @@ Call this tool when:
 - The user's request is complex and would benefit from planning first
 - You want to research and design before making changes
 - The task involves multiple files or significant architectural decisions
+- The orchestrator detects a mid-iteration pivot (PIVOT_NEEDED) and the operator picks option (a) or (b)
 
 Do NOT call this tool:
 - For simple, straightforward tasks
 - When the user explicitly wants immediate implementation
+
+## reason field — pivot context
+
+The optional `reason` field conveys WHY the switch is happening. The planner reads it and
+adjusts its behavior accordingly. It also controls which handoff message plan_exit emits
+when the planner finishes.
+
+Three recognised prefixes (case-insensitive, followed by a colon):
+
+| Prefix    | Meaning                                         | plan_exit handoff message                                    |
+|-----------|-------------------------------------------------|--------------------------------------------------------------|
+| `amend:`  | Append new phases to an existing in-progress iteration | "Resume orchestrating from where you paused…"     |
+| `fresh:`  | Prior iteration was archived; write a new PLAN.md      | "Build a team and dispatch from T01."             |
+| (absent)  | Normal initial planning session                        | "Build a team and execute the plan."              |
+
+Examples:
+
+```
+plan_enter({ reason: "amend: writer reports BLOCKED — missing vault-escrow story" })
+plan_enter({ reason: "fresh: operator wants full EVM rewrite after v1 archived" })
+plan_enter()  // initial — no reason needed
+```
+
+Keep reason to one or two sentences (max 500 chars). Omit for normal user-initiated plan entry.

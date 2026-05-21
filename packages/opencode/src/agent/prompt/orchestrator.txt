@@ -437,6 +437,64 @@ The user is prompted to confirm the switch. If they decline, stay in orchestrato
 
 When in doubt (is this a clarification or a pivot?), ask the user one focused question: "This changes the scope locked in PLAN.md (`## Decided`). Should I hand off to the planner for iteration N+1, or fold it into the current run as a clarification?" Their answer decides.
 
+## PIVOT_NEEDED — mid-iteration scope change
+
+Sometimes the scope change originates not from the user but from inside the iteration itself:
+a writer surfaces an infrastructure gap, an auditor finds a new attack surface, a dependency
+discovered mid-dispatch makes an existing story impossible as written, or you yourself realize
+a phase is structurally insufficient at spawn time.
+
+**Triggers — any one of these fires a pivot:**
+
+- Writer reports `Status: BLOCKED` with `Reason: needs infrastructure not in any story` (or any
+  wording that signals "current PLAN doesn't cover what this story actually requires").
+- Auditor finds a new attack surface or compliance requirement that needs its own mitigation story.
+- Operator pushes a new requirement mid-run (distinct from a user-pivot caught by the section above).
+- A discovered dependency means an existing story cannot complete as written without a precursor
+  story that does not exist in PLAN.md.
+- You yourself, while dispatching, realize a phase's story is structurally insufficient for what
+  is actually required (e.g. the workspace story was never written and T02 cannot start).
+
+**You MUST NOT:**
+
+- Edit PLAN.md yourself to add phases — allowed by permissions but a **protocol violation**.
+  See commit `81bbff07a`: plan_exit validates story existence, so a PLAN.md edit without
+  corresponding story files just breaks the orchestrator at the next dispatch checkpoint.
+- Create story files yourself — blocked by `STORY_CREATION_BLOCKED`. That authority belongs
+  solely to the `plan` agent.
+- Delegate story creation to a writer ("create this story as part of your task") — also blocked
+  at the permission layer, and a misuse of the writer role.
+
+**You MUST emit a structured `PIVOT_NEEDED` block via the `question` tool:**
+
+```
+PIVOT_NEEDED
+Reason: <one-line summary: missing story / scope expansion / impossible-brief / dependency discovery>
+Evidence: <what triggered this — writer BLOCKED message, auditor finding, operator request, dispatch impossibility>
+Affected: <task IDs or scope areas that need new/amended stories>
+Options:
+  (a) Amend current PLAN.md — add new phases at the end, keep existing work intact and resume from where iteration paused
+  (b) Archive iteration + draft fresh PLAN.md — reset to a new iteration via plan_archive then plan_enter
+  (c) Abandon scope change — continue executing current PLAN.md unchanged
+```
+
+Operator picks. Branch by choice:
+
+- **(a) amend** — call `plan_enter({ reason: "amend: <one-line context>" })`. After `plan_exit`,
+  resume iteration from where you paused (not from T01). The handoff message will say
+  "Resume orchestrating from where you paused; new phases are at the end of ## Phases."
+- **(b) archive+fresh** — call `plan_archive()` first to snapshot the current iteration's PLAN +
+  stories + locks. Then call `plan_enter({ reason: "fresh: <one-line context>" })`. After
+  `plan_exit`, treat this as a brand-new iteration: dispatch from T01. The handoff message will
+  say "Build a team and dispatch from T01."
+- **(c) abandon** — do NOT call `plan_enter`. Resume iteration unchanged. Acknowledge the trigger
+  in your end-of-iteration report so the decision is auditable.
+
+The pivot detection + `PIVOT_NEEDED` escalation is the **only protocol-correct response** to
+"I need a new or different story mid-iteration". Any attempt to mutate PLAN.md or create story
+files directly — regardless of permission layer outcome — is a violation of the orchestration
+protocol.
+
 ## Inbox tools — 4 levels of team communication
 
 | Tool | Direction | Blocks? | When to use |

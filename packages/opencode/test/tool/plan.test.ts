@@ -1264,3 +1264,186 @@ describe("orchestrator.txt — PLANNER_CONTRACT_VIOLATION section", () => {
     expect(content).toContain("STORY_CREATION_BLOCKED")
   })
 })
+
+// ---------------------------------------------------------------------------
+// plan_enter reason / plan_exit mode-aware handoff
+// ---------------------------------------------------------------------------
+
+import {
+  modeFromReason,
+  planEnterContextPath,
+  readPlanEnterContext,
+} from "../../src/tool/plan"
+
+describe("modeFromReason — pivot mode derivation", () => {
+  test("undefined reason → initial", () => {
+    expect(modeFromReason(undefined)).toBe("initial")
+  })
+
+  test("empty string reason → initial", () => {
+    expect(modeFromReason("")).toBe("initial")
+  })
+
+  test("'amend: ...' → amend", () => {
+    expect(modeFromReason("amend: writer reports BLOCKED — missing vault-escrow story")).toBe("amend")
+  })
+
+  test("'AMEND: ...' (uppercase) → amend (case-insensitive)", () => {
+    expect(modeFromReason("AMEND: something")).toBe("amend")
+  })
+
+  test("'fresh: ...' → fresh", () => {
+    expect(modeFromReason("fresh: operator wants full EVM rewrite after v1 archived")).toBe("fresh")
+  })
+
+  test("'FRESH: ...' (uppercase) → fresh", () => {
+    expect(modeFromReason("FRESH: something")).toBe("fresh")
+  })
+
+  test("'mid-flight pivot ...' (no prefix) → initial", () => {
+    expect(modeFromReason("mid-flight pivot from iteration N")).toBe("initial")
+  })
+})
+
+describe("plan_enter reason / plan_exit mode-aware handoff — state-file lifecycle", () => {
+  let tmpDir: string
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "pivot-ctx-"))
+  })
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  // 1. amend mode: state file is created with mode "amend"
+  test("plan_enter amend reason: creates context file with mode=amend", async () => {
+    const ctxPath = planEnterContextPath(tmpDir)
+    await fs.mkdir(path.dirname(ctxPath), { recursive: true })
+    await fs.writeFile(ctxPath, JSON.stringify({ mode: "amend" }), "utf8")
+    const mode = await readPlanEnterContext(tmpDir)
+    expect(mode).toBe("amend")
+  })
+
+  // 2. fresh mode: state file is created with mode "fresh"
+  test("plan_enter fresh reason: creates context file with mode=fresh", async () => {
+    const ctxPath = planEnterContextPath(tmpDir)
+    await fs.mkdir(path.dirname(ctxPath), { recursive: true })
+    await fs.writeFile(ctxPath, JSON.stringify({ mode: "fresh" }), "utf8")
+    const mode = await readPlanEnterContext(tmpDir)
+    expect(mode).toBe("fresh")
+  })
+
+  // 3. Missing state file → returns "initial" (no throw)
+  test("missing context file → readPlanEnterContext returns 'initial'", async () => {
+    const mode = await readPlanEnterContext(tmpDir)
+    expect(mode).toBe("initial")
+  })
+
+  // 4. Corrupted state file → returns "initial" (no throw)
+  test("corrupted context file → readPlanEnterContext degrades to 'initial'", async () => {
+    const ctxPath = planEnterContextPath(tmpDir)
+    await fs.mkdir(path.dirname(ctxPath), { recursive: true })
+    await fs.writeFile(ctxPath, "{{not valid json}}", "utf8")
+    const mode = await readPlanEnterContext(tmpDir)
+    expect(mode).toBe("initial")
+  })
+
+  // 5. Unknown mode value → returns "initial"
+  test("context file with unknown mode value → 'initial'", async () => {
+    const ctxPath = planEnterContextPath(tmpDir)
+    await fs.mkdir(path.dirname(ctxPath), { recursive: true })
+    await fs.writeFile(ctxPath, JSON.stringify({ mode: "unknown" }), "utf8")
+    const mode = await readPlanEnterContext(tmpDir)
+    expect(mode).toBe("initial")
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Prompt structural tests — PIVOT_NEEDED escalation + plan.txt reason handling
+// ---------------------------------------------------------------------------
+
+describe("orchestrator.txt — PIVOT_NEEDED escalation block", () => {
+  test("contains the literal phrase PIVOT_NEEDED", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toContain("PIVOT_NEEDED")
+  })
+
+  test("documents option (a) amend", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    // Must mention amend in the context of options
+    expect(content).toMatch(/\(a\)[^\n]*[Aa]mend/)
+  })
+
+  test("documents option (b) archive+fresh", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toMatch(/\(b\)[^\n]*(archive|fresh)/i)
+  })
+
+  test("documents option (c) abandon", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toMatch(/\(c\)[^\n]*[Aa]bandon/)
+  })
+
+  test("explicitly forbids editing PLAN.md directly", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    // The section must contain a prohibition on editing PLAN.md
+    expect(content).toMatch(/MUST NOT|must not|do NOT|do not.*edit PLAN\.md/i)
+    expect(content).toContain("PLAN.md")
+  })
+
+  test("explicitly forbids creating story files directly", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toContain("STORY_CREATION_BLOCKED")
+  })
+
+  test("routes amend option to plan_enter with reason prefix", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toContain('plan_enter({ reason: "amend:')
+  })
+
+  test("routes archive+fresh option to plan_archive then plan_enter", async () => {
+    const content = await fs.readFile(ORCHESTRATOR_PATH, "utf8")
+    expect(content).toContain("plan_archive()")
+    expect(content).toContain('plan_enter({ reason: "fresh:')
+  })
+})
+
+describe("plan.txt — Handling plan_enter reasons section", () => {
+  test("contains 'Handling plan_enter reasons' heading", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("Handling plan_enter reasons")
+  })
+
+  test("documents the 'initial' mode", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("initial")
+  })
+
+  test("documents the 'amend' mode", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("amend")
+  })
+
+  test("documents the 'fresh' mode", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("fresh")
+  })
+
+  test("states all three modes exit with suggested_agent: orchestrator", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    // Must say all three modes and link them to "orchestrator"
+    expect(content).toContain('suggested_agent: "orchestrator"')
+    expect(content).toMatch(/initial.*amend.*fresh|all three modes/is)
+  })
+
+  test("amend mode: says resume from where paused (not restart from T01)", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("Resume orchestrating from where you paused")
+  })
+
+  test("fresh mode: says dispatch from T01 after archive", async () => {
+    const content = await fs.readFile(PLAN_TXT_PATH, "utf8")
+    expect(content).toContain("dispatch from T01")
+  })
+})

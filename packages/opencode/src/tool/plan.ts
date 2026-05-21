@@ -115,6 +115,67 @@ export async function validatePlanExitStories(
   return { ok: true }
 }
 
+/**
+ * Path of the ephemeral state file written by plan_enter and read+deleted by
+ * plan_exit to produce a context-aware handoff message.
+ *
+ * Layout: `{ "mode": "amend" | "fresh" | "initial" }`
+ *
+ * Lifecycle:
+ *   plan_enter → writes file (if reason prefix is "amend:" or "fresh:")
+ *   plan_exit  → reads file, emits mode-aware message, deletes file
+ *   Missing    → treated as "initial" (no throw)
+ *   Corrupt    → treated as "initial" with a warning logged (no throw)
+ */
+export function planEnterContextPath(worktree: string): string {
+  return path.join(worktree, ".opencode", "plans", ".plan-enter-context.json")
+}
+
+/**
+ * Derive the pivot mode from a plan_enter reason string.
+ * "amend: ..." → "amend", "fresh: ..." → "fresh", anything else → "initial".
+ */
+export function modeFromReason(reason: string | undefined): "amend" | "fresh" | "initial" {
+  if (!reason) return "initial"
+  const trimmed = reason.trimStart()
+  if (/^amend\s*:/i.test(trimmed)) return "amend"
+  if (/^fresh\s*:/i.test(trimmed)) return "fresh"
+  return "initial"
+}
+
+/**
+ * Read the plan-enter context file and return the stored mode.
+ * Returns "initial" for missing or corrupted files (never throws).
+ */
+export async function readPlanEnterContext(worktree: string): Promise<"amend" | "fresh" | "initial"> {
+  const ctxPath = planEnterContextPath(worktree)
+  try {
+    const f = Bun.file(ctxPath)
+    if (!(await f.exists())) return "initial"
+    const raw = await f.text()
+    const parsed = JSON.parse(raw)
+    const mode = parsed?.mode
+    if (mode === "amend" || mode === "fresh" || mode === "initial") return mode
+    // Unexpected value — log and degrade
+    console.warn(`[plan_exit] Unrecognised mode "${mode}" in ${ctxPath} — degrading to initial`)
+    return "initial"
+  } catch {
+    console.warn(`[plan_exit] Failed to read/parse ${ctxPath} — degrading to initial`)
+    return "initial"
+  }
+}
+
+/**
+ * Delete the plan-enter context file.  Silently ignores ENOENT.
+ */
+async function deletePlanEnterContext(worktree: string): Promise<void> {
+  try {
+    await fs.unlink(planEnterContextPath(worktree))
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err
+  }
+}
+
 export const PlanExitTool = Tool.define("plan_exit", {
   description: EXIT_DESCRIPTION,
   parameters: z.object({
@@ -203,6 +264,26 @@ export const PlanExitTool = Tool.define("plan_exit", {
     const target = answer === "Orchestrator" ? "orchestrator" : "build"
     const model = await getLastModel(ctx.sessionID)
 
+    // --- Mode-aware handoff message ---
+    // Read the pivot mode written by plan_enter, then clean up the state file.
+    const pivotMode = target === "orchestrator" ? await readPlanEnterContext(Instance.worktree) : "initial"
+    if (target === "orchestrator") await deletePlanEnterContext(Instance.worktree)
+
+    let orchestratorHandoff: string
+    if (target !== "orchestrator") {
+      orchestratorHandoff = `The plan at ${plan} has been approved, you can now edit files. Execute the plan`
+    } else if (pivotMode === "amend") {
+      orchestratorHandoff =
+        `The plan at ${plan} has been amended. Resume orchestrating from where you paused; ` +
+        `new phases are at the end of ## Phases. The new story files for those phases are on disk.`
+    } else if (pivotMode === "fresh") {
+      orchestratorHandoff =
+        `A new plan at ${plan} has replaced the prior iteration (archived). ` +
+        `Build a team and dispatch from T01.`
+    } else {
+      orchestratorHandoff = `The plan at ${plan} has been approved. Build a team and execute the plan.`
+    }
+
     const userMsg: MessageV2.User = {
       id: Identifier.ascending("message"),
       sessionID: ctx.sessionID,
@@ -219,17 +300,14 @@ export const PlanExitTool = Tool.define("plan_exit", {
       messageID: userMsg.id,
       sessionID: ctx.sessionID,
       type: "text",
-      text:
-        target === "orchestrator"
-          ? `The plan at ${plan} has been approved. Build a team and execute the plan.`
-          : `The plan at ${plan} has been approved, you can now edit files. Execute the plan`,
+      text: orchestratorHandoff,
       synthetic: true,
     } satisfies MessageV2.TextPart)
 
     return {
       title: `Switching to ${target} agent`,
       output: `User selected ${target}. Wait for further instructions.${emptyPlanWarning}`,
-      metadata: { target },
+      metadata: { target, pivot_mode: pivotMode },
     }
   },
 })
@@ -1095,6 +1173,16 @@ export const PlanEnterTool = Tool.define("plan_enter", {
     const text = reason
       ? `User has requested to enter plan mode for a specific reason:\n\n${reason}\n\nSwitch to plan mode and begin planning, taking the above reason into account when designing the plan.`
       : "User has requested to enter plan mode. Switch to plan mode and begin planning."
+
+    // Write a state file so plan_exit can emit a context-aware handoff message.
+    // Only write when the reason encodes a pivot mode (amend: / fresh:); omit for
+    // the normal initial-planning case so plan_exit defaults to the original message.
+    const pivotMode = modeFromReason(reason)
+    if (pivotMode !== "initial") {
+      const ctxPath = planEnterContextPath(Instance.worktree)
+      await fs.mkdir(path.dirname(ctxPath), { recursive: true })
+      await fs.writeFile(ctxPath, JSON.stringify({ mode: pivotMode }), "utf8")
+    }
 
     const userMsg: MessageV2.User = {
       id: Identifier.ascending("message"),

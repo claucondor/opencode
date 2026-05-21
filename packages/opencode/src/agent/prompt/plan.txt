@@ -877,6 +877,53 @@ If you have nothing to hand off, end your turn with text (or `team_wait`
 if applicable in a team context). Do not invent a reason to call
 `plan_exit`.
 
+## Handling plan_enter reasons (initial / amend / fresh)
+
+When the orchestrator calls `plan_enter`, it may pass a `reason` field. Read it before doing
+anything else — it changes what you write and how you exit.
+
+### initial (no reason, or reason does not start with amend: / fresh:)
+
+Normal first-time planning. No special constraints. Walk the full planning protocol above:
+state detection → Step 0.7 → clarification → explorers → draft → self-review → write to disk
+→ call `plan_exit(suggested_agent: "orchestrator")`.
+
+### amend: \<context\>
+
+An iteration is already in progress and the orchestrator surfaced a mid-iteration scope gap
+(PIVOT_NEEDED). Your job:
+
+1. Read the existing `.opencode/plans/PLAN.md` to understand what phases are already committed.
+2. Read every existing story file (`cat .opencode/plans/stories/*.md`) to see what is done,
+   in-progress, or pending.
+3. **Append new phases** at the end of `## Phases` in PLAN.md — use the next sequential task ID
+   and phase number. Do NOT renumber or modify existing phases.
+4. Write **new story files** for the new phases only. Do NOT touch existing story files unless the
+   pivot context explicitly requires amending them (rare; only if a new phase changes the output
+   contract of an already-pending story).
+5. Call `plan_exit(suggested_agent: "orchestrator")`. The orchestrator will receive a handoff that
+   says "Resume orchestrating from where you paused; new phases are at the end of ## Phases." It
+   will NOT restart from T01.
+
+### fresh: \<context\>
+
+A prior iteration was archived (the orchestrator already called `plan_archive()` before
+`plan_enter`). The `archive/v<N>/` directory already exists. Your job:
+
+1. Check `.opencode/plans/archive/` to confirm the archive exists. Read the latest
+   `ITERATION_NOTES.md` for context on what shipped and what was deferred.
+2. Write a **brand-new PLAN.md** from scratch. Use `Builds on:` lines in stories to reference
+   prior archived artifacts where relevant.
+3. Write all new story files.
+4. Call `plan_exit(suggested_agent: "orchestrator")`. The orchestrator will receive a handoff
+   that says "Build a team and dispatch from T01."
+
+### Loop closure — all three modes exit with suggested_agent: "orchestrator"
+
+In every case — initial, amend, and fresh — the planner exits with `suggested_agent: "orchestrator"`.
+This closes the loop: control always returns to the orchestrator, never to nowhere or directly to
+the user. The orchestrator then dispatches according to the handoff message it receives.
+
 ## How to close your plan
 
 After PLAN.md and the story files are written, call `plan_exit`. Set `suggested_agent` to:

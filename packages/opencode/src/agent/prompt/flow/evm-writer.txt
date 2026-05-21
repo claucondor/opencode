@@ -284,6 +284,27 @@ No .cdc files modified: confirmed | VIOLATION (list files)
 Open issues: [flags for downstream agents, or "none"]
 ---
 
+## Bash inline-script quoting safety
+
+When inlining a `node -e`, `python -c`, `bash -c`, or similar one-liner that contains `$` characters (regex anchors, variable interpolation, template literals), use **single quotes for the outer shell quote**. Avoid `\$` or `\\\$` inside double-quoted shell strings — the sandbox path scanner can misinterpret an escaped `$` as a path fragment and emit `OUT_OF_SCOPE_PATH` even when no real path is referenced.
+
+Bad:
+```
+bash -c "node -e \"...regex /__\\\$/ ...\""
+```
+
+Good:
+```
+bash -c 'node -e "...regex /__\$/ ..."'
+```
+
+When you must mix both quote styles, the inner-quote-on-double-outer pattern works:
+```
+bash -c "node -e $'...regex /__\\$/ ...'"
+```
+
+If you find yourself fighting the shell quoting more than twice, write the script to a temp file with the `Write` tool first and then `bash -c 'node temp-script.js'` — far easier to reason about than escape-heavy inlining.
+
 ## Brain query identity
 
 When the shared team protocol asks you to query or propose to the brain,

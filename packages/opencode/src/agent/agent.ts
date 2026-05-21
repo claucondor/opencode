@@ -466,6 +466,24 @@ export namespace Agent {
               "flow test*": "allow",
               "flow cadence lint*": "allow",
             },
+            // Project-root config files the writer legitimately needs during iteration.
+            // flow.json: contract registration the writer's own contract requires.
+            // .gitignore: runtime artifact patterns surfaced by the cleanup gate (bcfe79efd).
+            // Story ownership chain remains the primary contract — these are the
+            // fallback baseline so a writer is not blocked when a story's Extends
+            // list omits a config file the writer legitimately needs to mutate.
+            write: {
+              "flow.json": "allow",
+              ".gitignore": "allow",
+            },
+            edit: {
+              "flow.json": "allow",
+              ".gitignore": "allow",
+            },
+            multiedit: {
+              "flow.json": "allow",
+              ".gitignore": "allow",
+            },
           }),
           user,
         ),
@@ -617,6 +635,36 @@ export namespace Agent {
               "npm install": "allow",
               "npm ci": "allow",
             },
+            // Project-root config files the writer legitimately needs during iteration.
+            // Hardhat: viaIR / optimizer settings, network config tweaks.
+            // Foundry: remappings, profile tweaks.
+            // Story ownership chain remains the primary contract — these are the
+            // fallback baseline so a writer is not blocked when a story's Extends
+            // list omits a config file the writer legitimately needs to mutate.
+            write: {
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "foundry.toml": "allow",
+              "package.json": "allow",
+              "remappings.txt": "allow",
+              "tsconfig.json": "allow",
+            },
+            edit: {
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "foundry.toml": "allow",
+              "package.json": "allow",
+              "remappings.txt": "allow",
+              "tsconfig.json": "allow",
+            },
+            multiedit: {
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "foundry.toml": "allow",
+              "package.json": "allow",
+              "remappings.txt": "allow",
+              "tsconfig.json": "allow",
+            },
           }),
           user,
         ),
@@ -646,6 +694,22 @@ export namespace Agent {
               "npm install *": "allow",
               "npm install": "allow",
               "npm ci": "allow",
+            },
+            // Project-root config files the writer legitimately needs during iteration.
+            // Hardhat: viaIR / optimizer settings, network config tweaks.
+            // Build-time settings affect deploy bytecode — the deployer may need to
+            // tweak hardhat.config.ts to match the contract's compile requirements.
+            // Story ownership chain remains the primary contract — these are the
+            // fallback baseline so a writer is not blocked when a story's Extends
+            // list omits a config file the writer legitimately needs to mutate.
+            write: {
+              "hardhat.config.ts": "allow",
+            },
+            edit: {
+              "hardhat.config.ts": "allow",
+            },
+            multiedit: {
+              "hardhat.config.ts": "allow",
             },
           }),
           user,

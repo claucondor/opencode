@@ -389,3 +389,164 @@ describe("orchestrator project-root config allowlist", () => {
     expect(content).toMatch(/\*\.sol.*writer|writer.*\*\.sol/s)
   })
 })
+
+describe("writer config-file allowlist parity", () => {
+  // Helper: extract a specific agent block from agent.ts
+  function agentBlock(agentName: string): string {
+    const src = readAgentSrc()
+    // Match from the agent name key to the end of its object (next top-level key at same indent)
+    const escaped = agentName.replace(/-/g, "\\-")
+    const re = new RegExp(`"${escaped}":\\s*\\{[\\s\\S]*?mode: "subagent",\\s*native: true,\\s*\\},`)
+    const match = src.match(re)
+    if (!match) throw new Error(`Could not find agent block for "${agentName}" in agent.ts`)
+    return match[0]
+  }
+
+  // Helper: extract a write/edit/multiedit sub-block from an agent block
+  function toolSection(block: string, tool: "write" | "edit" | "multiedit"): string {
+    // Match the tool block — must handle nested braces conservatively
+    const re = new RegExp(`${tool}:\\s*\\{[^}]*\\}`)
+    const match = block.match(re)
+    if (!match) throw new Error(`Could not find ${tool} block`)
+    return match[0]
+  }
+
+  // ── flow-evm-writer: 6 config files ─────────────────────────────────────
+
+  const EVM_WRITER_FILES = [
+    "hardhat.config.ts",
+    "hardhat.config.js",
+    "foundry.toml",
+    "package.json",
+    "remappings.txt",
+    "tsconfig.json",
+  ]
+
+  for (const file of EVM_WRITER_FILES) {
+    for (const tool of ["write", "edit", "multiedit"] as const) {
+      test(`flow-evm-writer ${tool} allows "${file}"`, () => {
+        const block = agentBlock("flow-evm-writer")
+        const section = toolSection(block, tool)
+        expect(section).toContain(`"${file}": "allow"`)
+      })
+    }
+  }
+
+  // ── flow-cadence-writer: flow.json + .gitignore ──────────────────────────
+
+  const CADENCE_WRITER_FILES = ["flow.json", ".gitignore"]
+
+  for (const file of CADENCE_WRITER_FILES) {
+    for (const tool of ["write", "edit", "multiedit"] as const) {
+      test(`flow-cadence-writer ${tool} allows "${file}"`, () => {
+        const block = agentBlock("flow-cadence-writer")
+        const section = toolSection(block, tool)
+        expect(section).toContain(`"${file}": "allow"`)
+      })
+    }
+  }
+
+  // ── flow-evm-deploy: hardhat.config.ts ───────────────────────────────────
+
+  for (const tool of ["write", "edit", "multiedit"] as const) {
+    test(`flow-evm-deploy ${tool} allows "hardhat.config.ts"`, () => {
+      const block = agentBlock("flow-evm-deploy")
+      const section = toolSection(block, tool)
+      expect(section).toContain(`"hardhat.config.ts": "allow"`)
+    })
+  }
+
+  // ── Source-code boundary: none of the writers gain *.cdc / *.sol / contracts/** ─
+
+  const DENIED_PATTERNS = ["*.cdc", "*.sol", "contracts/**"]
+
+  for (const agentName of ["flow-evm-writer", "flow-cadence-writer", "flow-evm-deploy"]) {
+    for (const pattern of DENIED_PATTERNS) {
+      test(`${agentName} write/edit/multiedit does NOT allow "${pattern}"`, () => {
+        const block = agentBlock(agentName)
+        // None of the three tool sections should contain the pattern as an allow
+        expect(block).not.toMatch(new RegExp(`"${pattern.replace(/\*/g, "\\*").replace(/\//g, "\\/").replace(/\./g, "\\.")}": "allow"`))
+      })
+    }
+  }
+
+  // ── Lockfiles: not in any writer allowlist ────────────────────────────────
+
+  const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "bun.lockb"]
+
+  for (const agentName of ["flow-evm-writer", "flow-cadence-writer", "flow-evm-deploy"]) {
+    for (const lockfile of LOCKFILES) {
+      test(`${agentName} does NOT allow "${lockfile}"`, () => {
+        const block = agentBlock(agentName)
+        expect(block).not.toContain(`"${lockfile}": "allow"`)
+      })
+    }
+  }
+
+  // ── Outcome B integration: WRITER_CONFIG_BASELINE in team/index.ts ───────
+
+  test("team/index.ts defines WRITER_CONFIG_BASELINE with flow-evm-writer entries", () => {
+    const src = readTeamSrc()
+    expect(src).toContain("WRITER_CONFIG_BASELINE")
+    expect(src).toContain('"flow-evm-writer"')
+    // Check the 6 files appear in the team source
+    for (const file of EVM_WRITER_FILES) {
+      expect(src).toContain(`"${file}"`)
+    }
+  })
+
+  test("team/index.ts WRITER_CONFIG_BASELINE contains flow-cadence-writer", () => {
+    const src = readTeamSrc()
+    expect(src).toContain('"flow-cadence-writer"')
+    for (const file of CADENCE_WRITER_FILES) {
+      expect(src).toContain(`"${file}"`)
+    }
+  })
+
+  test("team/index.ts WRITER_CONFIG_BASELINE contains flow-evm-deploy", () => {
+    const src = readTeamSrc()
+    expect(src).toContain('"flow-evm-deploy"')
+  })
+
+  test("team/index.ts spawnMember pushes baseline-allow rules after story-ownership block", () => {
+    const src = readTeamSrc()
+    // WRITER_CONFIG_BASELINE lookup must appear in spawnMember context
+    expect(src).toContain("WRITER_CONFIG_BASELINE[input.agent.name]")
+    // The baseline-allow push must come before story file allow
+    const baselineIdx = src.indexOf("WRITER_CONFIG_BASELINE[input.agent.name]")
+    const storyGlobIdx = src.indexOf('path.join(".opencode", "plans", "stories", "*.md")')
+    expect(baselineIdx).toBeGreaterThan(-1)
+    expect(storyGlobIdx).toBeGreaterThan(-1)
+    // baseline push should appear before storyGlob
+    expect(baselineIdx).toBeLessThan(storyGlobIdx)
+  })
+
+  // ── Prompt structural tests: Bash quoting safety in all 4 prompts ─────────
+
+  const WRITER_PROMPTS = [
+    { name: "cadence-writer.txt", path: join(PROMPT_ROOT, "flow/cadence-writer.txt") },
+    { name: "evm-writer.txt", path: join(PROMPT_ROOT, "flow/evm-writer.txt") },
+    { name: "cadence-deploy.txt", path: join(PROMPT_ROOT, "flow/cadence-deploy.txt") },
+    { name: "evm-deploy.txt", path: join(PROMPT_ROOT, "flow/evm-deploy.txt") },
+  ]
+
+  for (const { name, path: promptPath } of WRITER_PROMPTS) {
+    test(`${name} contains "Bash inline-script quoting safety" section`, () => {
+      const content = readFileSync(promptPath, "utf8")
+      expect(content).toContain("Bash inline-script quoting safety")
+    })
+
+    test(`${name} contains the sandbox path scanner warning phrase`, () => {
+      const content = readFileSync(promptPath, "utf8")
+      expect(content).toContain("the sandbox path scanner can misinterpret an escaped")
+    })
+
+    test(`${name} contains bad/good contrast with \\\\\\\\$ and \\\\$`, () => {
+      const content = readFileSync(promptPath, "utf8")
+      // The bad example contains \\\$ (escaped dollar in double-quoted shell)
+      expect(content).toContain("\\\\\\$")
+      // The good example contains \$ in single-quoted context
+      expect(content).toContain("/__\\$/ ")
+    })
+  }
+})

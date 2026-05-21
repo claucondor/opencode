@@ -270,6 +270,42 @@ export async function auditMemberFiles(input: {
   }
 }
 
+/**
+ * Project-root config files that writer-class agents may always mutate, regardless of
+ * whether the story's ## Owns / ## Extends sections list them.
+ *
+ * Background (Outcome B): `spawnMember` appends story-ownership rules to the child
+ * session's `permission` array AFTER the agent-static permission ruleset.
+ * `PermissionNext.evaluate` uses `findLast`, so session rules win over agent-static
+ * rules. A per-spawn deny-all (`"*": deny`) that story-ownership inserts would
+ * override any agent-static allow in agent.ts — making agent-static allows alone
+ * insufficient to guarantee access.
+ *
+ * Fix: push baseline-allow rules for these files AFTER the story-ownership block in
+ * `spawnMember`, so they are the last matching rules and win evaluation.
+ * Agent-static allows in agent.ts are kept as documentation of intent and for
+ * sessions not spawned through the team system.
+ *
+ * Map structure: agent-name → list of files to always allow (write/edit/multiedit).
+ */
+const WRITER_CONFIG_BASELINE: Record<string, string[]> = {
+  "flow-evm-writer": [
+    "hardhat.config.ts",
+    "hardhat.config.js",
+    "foundry.toml",
+    "package.json",
+    "remappings.txt",
+    "tsconfig.json",
+  ],
+  "flow-cadence-writer": [
+    "flow.json",
+    ".gitignore",
+  ],
+  "flow-evm-deploy": [
+    "hardhat.config.ts",
+  ],
+}
+
 /** Names of agent types whose teammates must be restricted to declared Output files. */
 const OUTPUT_RESTRICTED_AGENTS = new Set([
   "flow-workspace-setup",
@@ -935,6 +971,21 @@ export namespace Team {
           reads: ownership.reads,
         })
         rules.push(...outputRules)
+      }
+    }
+
+    // Baseline-allow for project-root config files (Outcome B fix).
+    // Story-ownership rules are pushed LAST into session.permission so they win
+    // over agent-static rules via findLast. These baseline-allows are pushed AFTER
+    // the story-ownership block so they override the story-ownership deny-all for
+    // the specific files that writer-class agents legitimately need to mutate even
+    // when the story's ## Extends list does not mention them.
+    const configBaseline = WRITER_CONFIG_BASELINE[input.agent.name]
+    if (configBaseline && configBaseline.length > 0) {
+      for (const tool of FILE_MUTATION_TOOLS) {
+        for (const file of configBaseline) {
+          rules.push({ permission: tool, pattern: file, action: "allow" })
+        }
       }
     }
 

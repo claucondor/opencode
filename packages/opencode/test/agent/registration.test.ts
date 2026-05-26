@@ -550,3 +550,99 @@ describe("writer config-file allowlist parity", () => {
     })
   }
 })
+
+describe("Commit 2 — flow-openjanus-app-builder registration", () => {
+  // ── Prompt file ───────────────────────────────────────────────────────────
+
+  test("openjanus-app-builder.txt exists and is non-trivial (>1000 chars)", () => {
+    const p = join(PROMPT_ROOT, "flow/openjanus-app-builder.txt")
+    expect(existsSync(p)).toBe(true)
+    const content = readFileSync(p, "utf8")
+    expect(content.length).toBeGreaterThan(1000)
+  })
+
+  test("openjanus-app-builder.txt contains openjanus privacy property language", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/openjanus-app-builder.txt"), "utf8")
+    expect(content).toContain("amount-per-transfer privacy only")
+    expect(content).toContain("full anonymity")  // must appear as a forbidden phrase
+    expect(content).toContain("NEVER")
+  })
+
+  test("openjanus-app-builder.txt contains Step 0 TEAM_WORKSPACE.md read", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/openjanus-app-builder.txt"), "utf8")
+    expect(content).toContain("TEAM_WORKSPACE.md")
+  })
+
+  test("openjanus-app-builder.txt contains skill loads for openjanus stack", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/openjanus-app-builder.txt"), "utf8")
+    expect(content).toContain('skill("openjanus-sdk")')
+    expect(content).toContain('skill("openjanus-tokens")')
+    expect(content).toContain('skill("openjanus-elgamal")')
+    expect(content).toContain('skill("openjanus-deploy")')
+  })
+
+  test("openjanus-app-builder.txt contains Brain query identity section", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/openjanus-app-builder.txt"), "utf8")
+    expect(content).toContain("Brain query identity")
+    expect(content).toContain("openjanus-app-builder")
+  })
+
+  test("openjanus-app-builder.txt contains Stop condition section", () => {
+    const content = readFileSync(join(PROMPT_ROOT, "flow/openjanus-app-builder.txt"), "utf8")
+    expect(content).toContain("Stop condition")
+  })
+
+  // ── agent.ts import ───────────────────────────────────────────────────────
+
+  test("agent.ts imports PROMPT_FLOW_OPENJANUS_APP_BUILDER", () => {
+    const src = readAgentSrc()
+    expect(src).toContain('import PROMPT_FLOW_OPENJANUS_APP_BUILDER from "./prompt/flow/openjanus-app-builder.txt"')
+  })
+
+  // ── agent.ts definition ───────────────────────────────────────────────────
+
+  test('agent.ts defines flow-openjanus-app-builder with name: "flow-openjanus-app-builder"', () => {
+    const src = readAgentSrc()
+    expect(src).toContain('"flow-openjanus-app-builder"')
+    expect(src).toContain('name: "flow-openjanus-app-builder"')
+  })
+
+  test("flow-openjanus-app-builder includes all shared blocks in its prompt", () => {
+    const src = readAgentSrc()
+    const re = /flow-openjanus-app-builder[^}]*PROMPT_FLOW_TEAM_PROTOCOL/s
+    expect(src).toMatch(/PROMPT_FLOW_TEAM_PROTOCOL[\s\S]*?PROMPT_FLOW_OPENJANUS_APP_BUILDER|PROMPT_FLOW_OPENJANUS_APP_BUILDER[\s\S]*?PROMPT_FLOW_TEAM_PROTOCOL/)
+  })
+
+  test("flow-openjanus-app-builder includes PROMPT_FLOW_HALT_ON_IMPOSSIBILITY in its prompt", () => {
+    const src = readAgentSrc()
+    // Find the builder block and verify it references the shared halt block
+    const re = /PROMPT_FLOW_HALT_ON_IMPOSSIBILITY[^\n]*PROMPT_FLOW_OPENJANUS_APP_BUILDER|PROMPT_FLOW_OPENJANUS_APP_BUILDER[\s\S]*?PROMPT_FLOW_HALT_ON_IMPOSSIBILITY/
+    expect(src).toMatch(re)
+  })
+
+  // ── team/index.ts: ALLOWED_NAMES ──────────────────────────────────────────
+
+  test("ALLOWED_NAMES contains flow-openjanus-app-builder with 3 slots", () => {
+    const src = readTeamSrc()
+    expect(src).toContain('"flow-openjanus-app-builder"')
+    expect(src).toContain('"openjanus"')
+    expect(src).toContain('"openjanus2"')
+    expect(src).toContain('"openjanus3"')
+  })
+
+  // ── team/index.ts: OUTPUT_RESTRICTED_AGENTS ───────────────────────────────
+
+  test("OUTPUT_RESTRICTED_AGENTS contains flow-openjanus-app-builder", () => {
+    const src = readTeamSrc()
+    const restrictedSection = src.match(/const OUTPUT_RESTRICTED_AGENTS = new Set\(\[([\s\S]*?)\]\)/)
+    expect(restrictedSection).toBeTruthy()
+    expect(restrictedSection![1]).toContain('"flow-openjanus-app-builder"')
+  })
+
+  // ── agent.ts orchestrator team_spawn allowlist ────────────────────────────
+
+  test("orchestrator team_spawn allowlist contains flow-openjanus-app-builder", () => {
+    const src = readAgentSrc()
+    expect(src).toContain('"flow-openjanus-app-builder": "allow"')
+  })
+})

@@ -40,6 +40,7 @@ import PROMPT_FLOW_CODEBASE_EXPLORER from "./prompt/flow/codebase-explorer.txt"
 import PROMPT_FLOW_SECURITY_PRE_REVIEW from "./prompt/flow/security-pre-review.txt"
 import PROMPT_FLOW_EVM_WRITER from "./prompt/flow/evm-writer.txt"
 import PROMPT_FLOW_EVM_DEPLOY from "./prompt/flow/evm-deploy.txt"
+import PROMPT_FLOW_OPENJANUS_APP_BUILDER from "./prompt/flow/openjanus-app-builder.txt"
 import { PermissionNext } from "@/permission/next"
 import { mergeDeep, pipe, sortBy, values } from "remeda"
 import { Global } from "@/global"
@@ -332,6 +333,7 @@ export namespace Agent {
               "flow-workspace-setup": "allow",
               "flow-evm-writer": "allow",
               "flow-evm-deploy": "allow",
+              "flow-openjanus-app-builder": "allow",
             },
           }),
           user,
@@ -710,6 +712,54 @@ export namespace Agent {
             },
             multiedit: {
               "hardhat.config.ts": "allow",
+            },
+          }),
+          user,
+        ),
+        options: {},
+        mode: "subagent",
+        native: true,
+      },
+      "flow-openjanus-app-builder": {
+        name: "flow-openjanus-app-builder",
+        description:
+          "openjanus app builder for the Flow blockchain privacy stack. Builds applications consuming JanusToken (ElGamal accumulator), JanusFlow (Cadence wrapper), PrivateTip, confidential funding, and sealed-bid patterns. Enforces precise privacy-property language — never promises 'full anonymity'.",
+        prompt: PROMPT_FLOW_TEAM_PROTOCOL + "\n\n" + PROMPT_FLOW_SELF_VERIFICATION + "\n\n" + PROMPT_FLOW_HALT_ON_IMPOSSIBILITY + "\n\n" + PROMPT_FLOW_CLEANUP_BEFORE_DONE + "\n\n" + PROMPT_FLOW_OPENJANUS_APP_BUILDER,
+        model: { providerID: "opencode-go", modelID: "deepseek-v4-flash" },
+        permission: PermissionNext.merge(
+          defaults,
+          PermissionNext.fromConfig({
+            todoread: "deny",
+            todowrite: "deny",
+            team_message: "allow",
+            team_broadcast: "allow",
+            team_tasks: "allow",
+            team_claim: "allow",
+            bash: {
+              "npx hardhat *": "allow",
+              "npx ts-node *": "allow",
+              "node *": "allow",
+              "npm install *": "allow",
+              "npm install": "allow",
+              "npm ci": "allow",
+            },
+            write: {
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "package.json": "allow",
+              "tsconfig.json": "allow",
+            },
+            edit: {
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "package.json": "allow",
+              "tsconfig.json": "allow",
+            },
+            multiedit: {
+              "hardhat.config.ts": "allow",
+              "hardhat.config.js": "allow",
+              "package.json": "allow",
+              "tsconfig.json": "allow",
             },
           }),
           user,

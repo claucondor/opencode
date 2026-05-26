@@ -321,6 +321,7 @@ const OUTPUT_RESTRICTED_AGENTS = new Set([
   "flow-frontend-dev",
   "flow-evm-writer",
   "flow-evm-deploy",
+  "flow-openjanus-app-builder",
 ])
 
 /**
@@ -343,6 +344,7 @@ export const ALLOWED_NAMES: Record<string, string[]> = {
   "flow-frontend-dev": ["frontend", "frontend2", "frontend3"],
   "flow-evm-writer": ["evm-writer", "evm-writer2", "evm-writer3", "evm-writer4"],
   "flow-evm-deploy": ["evm-deployer"],
+  "flow-openjanus-app-builder": ["openjanus", "openjanus2", "openjanus3"],
 }
 
 /**

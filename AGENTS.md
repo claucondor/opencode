@@ -4,6 +4,34 @@
 - Local `main` ref may not exist; use `dev` or `origin/dev` for diffs.
 - Prefer automation: execute requested actions without confirmation unless blocked by missing info or safety/irreversibility.
 
+## Skill sources
+
+opencode-flow loads agent skills from two git submodules (both follow
+Anthropic Agent Skills format):
+
+| Submodule          | Pinned to        | Scope                                  |
+|--------------------|------------------|----------------------------------------|
+| flow-ai-tools      | d807bb6          | General Flow dev (Cadence/EVM/CLI)     |
+| openjanus-ai-tools | v0.1.0           | openjanus privacy stack apps           |
+
+Both auto-discovered via `plugins/*/skills/*/SKILL.md` (Anthropic plugin
+format). Agents invoke skills with `skill("name")` regardless of source.
+
+### Bump pattern (both submodules)
+
+```
+cd opencode-flow/<submodule-name>
+git fetch origin
+git checkout <new-tag-or-sha>
+cd ..
+git add <submodule-name>
+git commit -m "chore(<submodule-name>): bump submodule to <new>"
+```
+
+Pinned tags > moving branches for stability. flow-ai-tools currently
+tracks `dev/flowcode-iteration` branch by configuration, but pinning
+to a specific SHA is the practical contract.
+
 ## Style Guide
 
 ### General Principles

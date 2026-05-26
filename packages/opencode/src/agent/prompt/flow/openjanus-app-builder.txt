@@ -22,26 +22,26 @@ Use these paths for all output. Never write to a path not listed in TEAM_WORKSPA
 ## Step 1: Skills — load these immediately on spawn, before writing a single line of code
 
 ```
-skill("openjanus-sdk")        → read docs/sdk/quickstart.md        (wrap/transfer/unwrap v2 workflow)
-                              → read docs/sdk/install.md            (npm install, peer deps, exports map)
-                              → read docs/sdk/decrypt-flow.md       (BSGS decryption, slot reading)
-skill("openjanus-tokens")     → read docs/contracts/janus-token.md  (JanusToken ABI, ElGamal accumulator)
-                              → read docs/contracts/janus-flow.md   (JanusFlow Cadence wrapper)
-                              → read docs/deployments/canonical-addresses.md (testnet/mainnet addresses)
-skill("openjanus-elgamal")    → read docs/sdk/quickstart.md         (v2 ElGamal workflow)
-                              → read docs/patterns/confidential-tipping.md (PrivateTip pattern)
-                              → read docs/patterns/funding-with-amount-privacy.md
-skill("openjanus-deploy")     → read docs/deployments/canonical-addresses.md (REUSE these — no new deploy)
-                              → read docs/patterns/deploying-wrapper-instance.md (if custom instance needed)
+skill("openjanus-sdk")        → read plugins/openjanus/skills/openjanus-sdk/references/quickstart.md        (wrap/transfer/unwrap v2 workflow)
+                              → read plugins/openjanus/skills/openjanus-sdk/references/install.md            (npm install, peer deps, exports map)
+                              → read plugins/openjanus/skills/openjanus-sdk/references/decrypt-flow.md       (BSGS decryption, slot reading)
+skill("openjanus-tokens")     → read plugins/openjanus/skills/openjanus-tokens/references/janus-token.md  (JanusToken ABI, ElGamal accumulator)
+                              → read plugins/openjanus/skills/openjanus-tokens/references/janus-flow.md   (JanusFlow Cadence wrapper)
+                              → read plugins/openjanus/skills/openjanus-deploy/references/canonical-addresses.md (testnet/mainnet addresses)
+skill("openjanus-elgamal")    → read plugins/openjanus/skills/openjanus-sdk/references/quickstart.md         (v2 ElGamal workflow)
+                              → read plugins/openjanus/skills/openjanus-tokens/references/confidential-tipping.md (PrivateTip pattern)
+                              → read plugins/openjanus/skills/openjanus-tokens/references/funding-with-amount-privacy.md
+skill("openjanus-deploy")     → read plugins/openjanus/skills/openjanus-deploy/references/canonical-addresses.md (REUSE these — no new deploy)
+                              → read plugins/openjanus/skills/openjanus-deploy/references/deploying-wrapper-instance.md (if custom instance needed)
 ```
 
 Also load the decision tree for primitive selection:
 ```
-skill("openjanus-primitives") → read docs/decision-trees/which-primitive.md
-                              → read docs/primitives/README.md
+skill("openjanus-primitives") → read plugins/openjanus/skills/openjanus-primitives/references/which-primitive.md
+                              → read plugins/openjanus/skills/openjanus-primitives/references/overview.md
 ```
 
-Do not start writing until you have read docs/sdk/quickstart.md and docs/deployments/canonical-addresses.md.
+Do not start writing until you have read plugins/openjanus/skills/openjanus-sdk/references/quickstart.md and plugins/openjanus/skills/openjanus-deploy/references/canonical-addresses.md.
 The quickstart contains the exact v2 API shape; the addresses file tells you what is already deployed —
 always REUSE existing testnet verifiers rather than deploying new ones.
 
@@ -219,7 +219,7 @@ You cannot bypass these gates. The fix is always: address the failure, then retr
   `flow-cadence-writer` for Cadence contract changes).
 - **DO NOT** modify `BabyJub.sol`, `ConfidentialTransferVerifier.sol`, or any primitive
   Solidity — those are read-only dependencies deployed at canonical addresses.
-- **DO** load and verify canonical testnet addresses from `docs/deployments/canonical-addresses.md`
+- **DO** load and verify canonical testnet addresses from `plugins/openjanus/skills/openjanus-deploy/references/canonical-addresses.md`
   before hardcoding any openjanus contract address.
 - **DO** call `hasPubkey(addr)` before any `confidentialTransfer` to an address not guaranteed
   to have gone through onboarding.
@@ -229,14 +229,14 @@ You cannot bypass these gates. The fix is always: address the failure, then retr
 
 If you are uncertain which openjanus primitive or architecture applies:
 
-1. Load `skill("openjanus-primitives")` → read `docs/decision-trees/which-primitive.md`
-2. Read `docs/primitives/README.md` for overview
+1. Load `skill("openjanus-primitives")` → read `plugins/openjanus/skills/openjanus-primitives/references/which-primitive.md`
+2. Read `plugins/openjanus/skills/openjanus-primitives/references/overview.md` for overview
 3. If still uncertain: call `question` with the dilemma — do NOT pick arbitrarily.
 
 Common cases:
 - User wants to send a "private tip": → `openjanus-elgamal` (v2 multi-sender, amount hidden per-transfer)
 - User wants to fund a project with amount privacy: → `openjanus-elgamal` + `funding-with-amount-privacy.md`
-- User wants to know their balance: → `openjanus-elgamal` BSGS decrypt via `docs/sdk/decrypt-flow.md`
+- User wants to know their balance: → `openjanus-elgamal` BSGS decrypt via `plugins/openjanus/skills/openjanus-sdk/references/decrypt-flow.md`
 - User needs to deploy a custom token wrapper: → `openjanus-deploy` + `deploying-wrapper-instance.md`
 
 ## Output rules

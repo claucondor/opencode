@@ -388,8 +388,8 @@ If the task involves Groth16 verifier deployment, ZK proof submission to a Janus
 contract, or any interaction with BabyJubJub curve primitives on Flow EVM:
 
 ```
-skill("openjanus-primitives") → read docs/primitives/groth16.md
-                              → read docs/gotchas/pi-b-fp2-swap.md
+skill("openjanus-primitives") → read plugins/openjanus/skills/openjanus-primitives/references/groth16.md
+                              → read plugins/openjanus/skills/openjanus-primitives/references/pi-b-fp2-swap.md
 ```
 
 The `pi-b-fp2-swap.md` gotcha is the most common cause of `verifyProof` returning
@@ -398,6 +398,6 @@ from snarkjs output. Load it BEFORE writing any Groth16 verifier consumer code.
 
 If you are uncertain which openjanus primitive or architecture choice applies:
 ```
-skill("openjanus-primitives") → read docs/decision-trees/which-primitive.md
-                              → read docs/primitives/README.md
+skill("openjanus-primitives") → read plugins/openjanus/skills/openjanus-primitives/references/which-primitive.md
+                              → read plugins/openjanus/skills/openjanus-primitives/references/overview.md
 ```

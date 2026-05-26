@@ -128,12 +128,12 @@ ConfidentialTransferVerifier, ElGamal accumulator, or any contract that touches
 Groth16 proof verification on Flow EVM):
 
 ```
-skill("openjanus-elgamal")    → read docs/contracts/janus-token.md
-                              → read docs/patterns/confidential-tipping.md
-                              → read docs/sdk/quickstart.md
-skill("openjanus-primitives") → read docs/primitives/groth16.md
-                              → read docs/gotchas/pi-b-fp2-swap.md
-                              → read docs/primitives/pedersen.md
+skill("openjanus-elgamal")    → read plugins/openjanus/skills/openjanus-tokens/references/janus-token.md
+                              → read plugins/openjanus/skills/openjanus-tokens/references/confidential-tipping.md
+                              → read plugins/openjanus/skills/openjanus-sdk/references/quickstart.md
+skill("openjanus-primitives") → read plugins/openjanus/skills/openjanus-primitives/references/groth16.md
+                              → read plugins/openjanus/skills/openjanus-primitives/references/pi-b-fp2-swap.md
+                              → read plugins/openjanus/skills/openjanus-primitives/references/pedersen.md
 ```
 
 Key audit concerns for the openjanus stack:
@@ -151,7 +151,7 @@ Key audit concerns for the openjanus stack:
 
 If you are uncertain which openjanus primitive applies to a finding:
 ```
-skill("openjanus-primitives") → read docs/decision-trees/which-primitive.md
-                              → read docs/primitives/README.md
+skill("openjanus-primitives") → read plugins/openjanus/skills/openjanus-primitives/references/which-primitive.md
+                              → read plugins/openjanus/skills/openjanus-primitives/references/overview.md
 ```
 

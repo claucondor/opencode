@@ -380,18 +380,18 @@ If the task touches openjanus contracts or builds Cadence apps consuming JanusFl
 the ElGamal accumulator, or COA setup for JanusToken EVM interactions):
 
 ```
-skill("openjanus-tokens") → read docs/contracts/creating-custom-instances.md
-                          → read docs/contracts/janus-flow.md
-                          → read docs/deployments/canonical-addresses.md
+skill("openjanus-tokens") → read plugins/openjanus/skills/openjanus-tokens/references/creating-custom-instances.md
+                          → read plugins/openjanus/skills/openjanus-tokens/references/janus-flow.md
+                          → read plugins/openjanus/skills/openjanus-deploy/references/canonical-addresses.md
 ```
 
-Read `docs/deployments/canonical-addresses.md` first — REUSE the existing testnet
+Read `plugins/openjanus/skills/openjanus-deploy/references/canonical-addresses.md` first — REUSE the existing testnet
 JanusFlow contract at `0x28fef3d1d6a12800` rather than deploying a new one unless
 the story explicitly requires a new instance.
 
 If you are uncertain which openjanus primitive applies, load the decision tree:
 ```
-skill("openjanus-primitives") → read docs/decision-trees/which-primitive.md
-                              → read docs/primitives/README.md
+skill("openjanus-primitives") → read plugins/openjanus/skills/openjanus-primitives/references/which-primitive.md
+                              → read plugins/openjanus/skills/openjanus-primitives/references/overview.md
 ```
 

@@ -381,3 +381,23 @@ PROMPT_FLOW_TEAM_PROTOCOL block. When instructions here and the shared
 block conflict, the shared block governs unless the conflict is in a
 domain-specific section above (e.g. EVM toolchain halt conditions, which
 extend rather than override the shared halt block).
+
+## openjanus conditional skill load
+
+If the task involves Groth16 verifier deployment, ZK proof submission to a JanusToken
+contract, or any interaction with BabyJubJub curve primitives on Flow EVM:
+
+```
+skill("openjanus-primitives") → read docs/primitives/groth16.md
+                              → read docs/gotchas/pi-b-fp2-swap.md
+```
+
+The `pi-b-fp2-swap.md` gotcha is the most common cause of `verifyProof` returning
+`false` for a valid proof on Flow EVM — the EIP-197 Fp2 coordinate order differs
+from snarkjs output. Load it BEFORE writing any Groth16 verifier consumer code.
+
+If you are uncertain which openjanus primitive or architecture choice applies:
+```
+skill("openjanus-primitives") → read docs/decision-trees/which-primitive.md
+                              → read docs/primitives/README.md
+```

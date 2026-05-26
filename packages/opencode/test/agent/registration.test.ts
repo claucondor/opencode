@@ -646,3 +646,106 @@ describe("Commit 2 — flow-openjanus-app-builder registration", () => {
     expect(src).toContain('"flow-openjanus-app-builder": "allow"')
   })
 })
+
+describe("Commit 3 — openjanus skills wired into 4 existing roles", () => {
+  function readPrompt(name: string) {
+    return readFileSync(join(PROMPT_ROOT, `flow/${name}`), "utf8")
+  }
+
+  // ── cadence-writer.txt ────────────────────────────────────────────────────
+
+  test("cadence-writer.txt contains openjanus-tokens conditional load", () => {
+    const content = readPrompt("cadence-writer.txt")
+    expect(content).toContain('skill("openjanus-tokens")')
+  })
+
+  test("cadence-writer.txt references creating-custom-instances.md", () => {
+    const content = readPrompt("cadence-writer.txt")
+    expect(content).toContain("creating-custom-instances.md")
+  })
+
+  test("cadence-writer.txt openjanus block is gated on context (conditional)", () => {
+    const content = readPrompt("cadence-writer.txt")
+    expect(content).toContain("If the task touches openjanus contracts")
+  })
+
+  // ── evm-writer.txt ────────────────────────────────────────────────────────
+
+  test("evm-writer.txt contains openjanus-primitives conditional load", () => {
+    const content = readPrompt("evm-writer.txt")
+    expect(content).toContain('skill("openjanus-primitives")')
+  })
+
+  test("evm-writer.txt references groth16.md", () => {
+    const content = readPrompt("evm-writer.txt")
+    expect(content).toContain("docs/primitives/groth16.md")
+  })
+
+  test("evm-writer.txt references pi-b-fp2-swap.md", () => {
+    const content = readPrompt("evm-writer.txt")
+    expect(content).toContain("docs/gotchas/pi-b-fp2-swap.md")
+  })
+
+  test("evm-writer.txt openjanus block is gated on context (Groth16)", () => {
+    const content = readPrompt("evm-writer.txt")
+    expect(content).toContain("If the task involves Groth16 verifier deployment")
+  })
+
+  // ── cadence-deploy.txt ────────────────────────────────────────────────────
+
+  test("cadence-deploy.txt contains openjanus-deploy conditional load", () => {
+    const content = readPrompt("cadence-deploy.txt")
+    expect(content).toContain('skill("openjanus-deploy")')
+  })
+
+  test("cadence-deploy.txt references canonical-addresses.md", () => {
+    const content = readPrompt("cadence-deploy.txt")
+    expect(content).toContain("docs/deployments/canonical-addresses.md")
+  })
+
+  test("cadence-deploy.txt references deploying-wrapper-instance.md", () => {
+    const content = readPrompt("cadence-deploy.txt")
+    expect(content).toContain("docs/patterns/deploying-wrapper-instance.md")
+  })
+
+  test("cadence-deploy.txt openjanus block is gated on context (deploying instances)", () => {
+    const content = readPrompt("cadence-deploy.txt")
+    expect(content).toContain("If deploying openjanus instances")
+  })
+
+  // ── security-auditor.txt ──────────────────────────────────────────────────
+
+  test("security-auditor.txt contains openjanus-elgamal conditional load", () => {
+    const content = readPrompt("security-auditor.txt")
+    expect(content).toContain('skill("openjanus-elgamal")')
+  })
+
+  test("security-auditor.txt contains openjanus-primitives conditional load", () => {
+    const content = readPrompt("security-auditor.txt")
+    expect(content).toContain('skill("openjanus-primitives")')
+  })
+
+  test("security-auditor.txt references pedersen.md (Pedersen non-homomorphism)", () => {
+    const content = readPrompt("security-auditor.txt")
+    expect(content).toContain("docs/primitives/pedersen.md")
+  })
+
+  test("security-auditor.txt references pi-b-fp2-swap.md", () => {
+    const content = readPrompt("security-auditor.txt")
+    expect(content).toContain("docs/gotchas/pi-b-fp2-swap.md")
+  })
+
+  test("security-auditor.txt openjanus block is gated on context (auditing privacy stack)", () => {
+    const content = readPrompt("security-auditor.txt")
+    expect(content).toContain("If auditing the openjanus privacy stack")
+  })
+
+  // ── decision-tree fallback present in all four prompts ────────────────────
+
+  for (const name of ["cadence-writer.txt", "evm-writer.txt", "cadence-deploy.txt", "security-auditor.txt"]) {
+    test(`${name} contains decision-tree fallback (which-primitive.md)`, () => {
+      const content = readPrompt(name)
+      expect(content).toContain("docs/decision-trees/which-primitive.md")
+    })
+  }
+})

@@ -271,3 +271,25 @@ use these values:
 - `framework`: `"cadence-deploy"`
 - `task_type`: `"deployment"`
 
+## openjanus conditional skill load
+
+If deploying openjanus instances (JanusToken.sol, JanusFlow.cdc, BabyJub.sol,
+ConfidentialTransferVerifier.sol) or registering openjanus contracts in flow.json:
+
+```
+skill("openjanus-deploy") → read docs/deployments/canonical-addresses.md
+                          → read docs/patterns/deploying-wrapper-instance.md
+```
+
+CRITICAL: Read `docs/deployments/canonical-addresses.md` FIRST. Existing testnet
+verifiers and primitive contracts are already deployed — reusing them is always
+preferred over deploying new ones. Deploying a new `ConfidentialTransferVerifier`
+requires matching the exact `.zkey` file (mismatched verifier + zkey = broken
+proof verification with no error at deploy time).
+
+If you are uncertain which openjanus primitive or contract to deploy:
+```
+skill("openjanus-primitives") → read docs/decision-trees/which-primitive.md
+                              → read docs/primitives/README.md
+```
+

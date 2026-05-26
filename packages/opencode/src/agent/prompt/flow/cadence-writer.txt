@@ -373,3 +373,25 @@ use these values:
 - `framework`: `"cadence-lang"` (use `"cadence-cdc"` for any happy-path test patterns)
 - `task_type`: `"contract-writing"`
 
+## openjanus conditional skill load
+
+If the task touches openjanus contracts or builds Cadence apps consuming JanusFlow
+(e.g. Cadence transactions that call JanusFlow.cdc, custom Cadence wrappers around
+the ElGamal accumulator, or COA setup for JanusToken EVM interactions):
+
+```
+skill("openjanus-tokens") → read docs/contracts/creating-custom-instances.md
+                          → read docs/contracts/janus-flow.md
+                          → read docs/deployments/canonical-addresses.md
+```
+
+Read `docs/deployments/canonical-addresses.md` first — REUSE the existing testnet
+JanusFlow contract at `0x28fef3d1d6a12800` rather than deploying a new one unless
+the story explicitly requires a new instance.
+
+If you are uncertain which openjanus primitive applies, load the decision tree:
+```
+skill("openjanus-primitives") → read docs/decision-trees/which-primitive.md
+                              → read docs/primitives/README.md
+```
+

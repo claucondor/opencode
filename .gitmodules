@@ -2,3 +2,6 @@
 	path = flow-ai-tools
 	url = https://github.com/claucondor/flow-ai-tools.git
 	branch = dev/flowcode-iteration
+[submodule "openjanus-ai-tools"]
+	path = openjanus-ai-tools
+	url = https://github.com/openjanus/ai-tools
